@@ -18,7 +18,6 @@
 #include <mutex>  // NOLINT
 #include <optional>
 #include <unordered_map>
-#include <shared_mutex>
 #include "common/config.h"
 #include "common/macros.h"
 
@@ -88,7 +87,6 @@ class ArcReplacer {
 
   // TODO(student): You can add member variables / functions as you like.
 
-  std::shared_mutex lock_;
 };
 
 }  // namespace bustub

@@ -45,7 +45,7 @@ ArcReplacer::ArcReplacer(size_t num_frames) : replacer_size_(num_frames) {}
  * @return frame id of the evicted frame, or std::nullopt if cannot evict
  */
 auto ArcReplacer::Evict() -> std::optional<frame_id_t> { 
-    std::unique_lock lock{lock_};
+    std::unique_lock lock{latch_};
     if(curr_size_ <= 0)return std::nullopt;
     frame_id_t frame = -1;
     page_id_t page = -1;
@@ -147,7 +147,7 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
  * leaderboard tests.
  */
 void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
-    std::unique_lock lock{lock_};
+    std::unique_lock lock{latch_};
     ArcStatus status;
     if(alive_map_.find(frame_id) != alive_map_.end())
         status =  alive_map_[frame_id]->arc_status_;
@@ -247,7 +247,7 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
  * @param set_evictable whether the given frame is evictable or not
  */
 void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
-    std::unique_lock lk{lock_};
+    std::unique_lock lk{latch_};
 
     if(alive_map_.find(frame_id) == alive_map_.end())
        throw std::runtime_error("the frame is wrong");
@@ -275,7 +275,7 @@ void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
  * @param frame_id id of frame to be removed
  */
 void ArcReplacer::Remove(frame_id_t frame_id) {
-    std::unique_lock lock{lock_};
+    std::unique_lock lock{latch_};
     if(alive_map_.find(frame_id) == alive_map_.end())return;
     if(alive_map_[frame_id]->evictable_ == false)throw std::runtime_error("the page is not evictable");
     if(alive_map_[frame_id]->arc_status_ == ArcStatus::MRU){
