@@ -77,48 +77,42 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
         
 
     }
-    if(frame == -1 || page == -1)
-    {
-        for(auto it = mfu_.begin(); it != mfu_.end(); it++){
-            
-            if(alive_map_[*it]->evictable_){
-                frame = alive_map_[*it]->frame_id_;
-                page = alive_map_[*it]->page_id_;
-
-                mfu_.erase(it);
-                ghost_map_[page] = alive_map_[frame];
-                alive_map_[frame]->arc_status_ = ArcStatus::MFU_GHOST;
-                alive_map_.erase(frame);
-
-                auto ghost_it = mfu_ghost_.insert(mfu_ghost_.end(), page);
-                ghost_map_[page]->ghost_it_ = ghost_it;
-                curr_size_--;
-
-                return frame;
-            }
-        }   
-    }
+    for(auto it = mfu_.begin(); it != mfu_.end(); it++){
         
-        for(auto it = mru_.begin(); it != mru_.end(); it++){
-            
-            if(alive_map_[*it]->evictable_){
-                frame = alive_map_[*it]->frame_id_;
-                page = alive_map_[*it]->page_id_;
+        if(alive_map_[*it]->evictable_){
+            frame = alive_map_[*it]->frame_id_;
+            page = alive_map_[*it]->page_id_;
+            mfu_.erase(it);
+            ghost_map_[page] = alive_map_[frame];
+            alive_map_[frame]->arc_status_ = ArcStatus::MFU_GHOST;
+            alive_map_.erase(frame);
+            auto ghost_it = mfu_ghost_.insert(mfu_ghost_.end(), page);
+            ghost_map_[page]->ghost_it_ = ghost_it;
+            curr_size_--;
+            return frame;
+        }
+    }   
+        
+    for(auto it = mru_.begin(); it != mru_.end(); it++){
+        
+        if(alive_map_[*it]->evictable_){
+            frame = alive_map_[*it]->frame_id_;
+            page = alive_map_[*it]->page_id_;
 
-                mru_.erase(it);
-                ghost_map_[page] = alive_map_[frame];
-                alive_map_[frame]->arc_status_ = ArcStatus::MRU_GHOST;
-                alive_map_.erase(frame);
+            mru_.erase(it);
+            ghost_map_[page] = alive_map_[frame];
+            alive_map_[frame]->arc_status_ = ArcStatus::MRU_GHOST;
+            alive_map_.erase(frame);
 
-                auto ghost_it = mru_ghost_.insert(mru_ghost_.end(), page);
-                ghost_map_[page]->ghost_it_ = ghost_it;
-                curr_size_--;
+            auto ghost_it = mru_ghost_.insert(mru_ghost_.end(), page);
+            ghost_map_[page]->ghost_it_ = ghost_it;
+            curr_size_--;
 
                  
 
-                return frame;
-            }
+            return frame;
         }
+    }
         
 
     return std::nullopt;
