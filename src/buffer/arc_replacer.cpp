@@ -44,8 +44,85 @@ ArcReplacer::ArcReplacer(size_t num_frames) : replacer_size_(num_frames) {}
  *
  * @return frame id of the evicted frame, or std::nullopt if cannot evict
  */
-auto ArcReplacer::Evict() -> std::optional<frame_id_t> { return std::nullopt; }
+auto ArcReplacer::Evict() -> std::optional<frame_id_t> { 
+    std::unique_lock lock{lock_};
+    if(curr_size_ <= 0)return std::nullopt;
+    frame_id_t frame = -1;
+    page_id_t page = -1;
+    
 
+    
+    if(mru_.size() >= mru_target_size_){
+        
+        for(auto it = mru_.begin(); it != mru_.end(); it++){
+            
+            if(alive_map_[*it]->evictable_){
+                frame = alive_map_[*it]->frame_id_;
+                page = alive_map_[*it]->page_id_;
+
+                mru_.erase(it);
+                ghost_map_[page] = alive_map_[frame];
+                alive_map_[frame]->arc_status_ = ArcStatus::MRU_GHOST;
+                alive_map_.erase(frame);
+
+                auto ghost_it = mru_ghost_.insert(mru_ghost_.end(), page);
+                ghost_map_[page]->ghost_it_ = ghost_it;
+                curr_size_--;
+
+                 
+
+                return frame;
+            }
+        }
+        
+
+    }
+    if(frame == -1 || page == -1)
+    {
+        for(auto it = mfu_.begin(); it != mfu_.end(); it++){
+            
+            if(alive_map_[*it]->evictable_){
+                frame = alive_map_[*it]->frame_id_;
+                page = alive_map_[*it]->page_id_;
+
+                mfu_.erase(it);
+                ghost_map_[page] = alive_map_[frame];
+                alive_map_[frame]->arc_status_ = ArcStatus::MFU_GHOST;
+                alive_map_.erase(frame);
+
+                auto ghost_it = mfu_ghost_.insert(mfu_ghost_.end(), page);
+                ghost_map_[page]->ghost_it_ = ghost_it;
+                curr_size_--;
+
+                return frame;
+            }
+        }   
+    }
+        
+        for(auto it = mru_.begin(); it != mru_.end(); it++){
+            
+            if(alive_map_[*it]->evictable_){
+                frame = alive_map_[*it]->frame_id_;
+                page = alive_map_[*it]->page_id_;
+
+                mru_.erase(it);
+                ghost_map_[page] = alive_map_[frame];
+                alive_map_[frame]->arc_status_ = ArcStatus::MRU_GHOST;
+                alive_map_.erase(frame);
+
+                auto ghost_it = mru_ghost_.insert(mru_ghost_.end(), page);
+                ghost_map_[page]->ghost_it_ = ghost_it;
+                curr_size_--;
+
+                 
+
+                return frame;
+            }
+        }
+        
+
+    return std::nullopt;
+}
 /**
  * TODO(P1): Add implementation
  *
@@ -75,7 +152,88 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> { return std::nullopt; }
  * @param access_type type of access that was received. This parameter is only needed for
  * leaderboard tests.
  */
-void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {}
+void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
+    std::unique_lock lock{lock_};
+    ArcStatus status;
+    if(alive_map_.find(frame_id) != alive_map_.end())
+        status =  alive_map_[frame_id]->arc_status_;
+
+    else if(ghost_map_.find(page_id) != ghost_map_.end())
+        status =  ghost_map_[page_id]->arc_status_;
+    else {
+        if(mru_.size() + mru_ghost_.size() == replacer_size_)
+        {
+            page_id_t page = mru_ghost_.front();
+            mru_ghost_.pop_front();
+            ghost_map_.erase(page);
+        }
+        else if(mru_.size() + mfu_.size() + mru_ghost_.size() + mfu_ghost_.size() == 2 * replacer_size_){
+            page_id_t page = mfu_ghost_.front();
+            mfu_ghost_.pop_front();
+            ghost_map_.erase(page);
+        }
+        alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MRU);
+        auto it = mru_.insert(mru_.end(), frame_id);
+        alive_map_[frame_id]->list_it_ = it;
+        return ;
+    }
+    
+    switch(status){
+        case ArcStatus::MRU: {
+            mru_.erase(alive_map_[frame_id]->list_it_);
+            auto new_it = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id]->list_it_ = new_it;
+            alive_map_[frame_id]->arc_status_ = ArcStatus::MFU;
+            break;
+        }
+        case ArcStatus::MFU: {
+            mfu_.erase(alive_map_[frame_id]->list_it_);
+            auto new_it = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id]->list_it_ = new_it;
+            break;
+        }
+        case ArcStatus::MRU_GHOST: {
+            if(mru_ghost_.size() >= mfu_ghost_.size())
+                mru_target_size_++;
+            else
+            {
+                size_t res;
+                if(mru_ghost_.size() <= 0)res = 0;
+                else res = mfu_ghost_.size() / mru_ghost_.size();
+                mru_target_size_ += res;
+                mru_target_size_ = std::min(mru_target_size_, replacer_size_);
+            }
+            mru_ghost_.erase(ghost_map_[page_id]->ghost_it_);
+            auto new_it = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MFU);
+            alive_map_[frame_id]->list_it_ = new_it;
+            ghost_map_.erase(page_id);
+            break;
+        }
+        case ArcStatus::MFU_GHOST: {
+            if(mru_ghost_.size() <= mfu_ghost_.size())
+                mru_target_size_--;
+            else{
+                size_t res;
+                if(mfu_ghost_.size() <= 0)res = 0;
+                else res = mru_ghost_.size() / mfu_ghost_.size();
+                if(int(mru_target_size_) - int(res) < 0)
+                    mru_target_size_ = 0;
+                else 
+                    mru_target_size_ = mru_target_size_ - res;
+            }
+            mfu_ghost_.erase(ghost_map_[page_id]->ghost_it_);
+            auto new_it = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MFU);
+            alive_map_[frame_id]->list_it_ = new_it;
+            ghost_map_.erase(page_id);
+            break;
+        }
+        default: {
+            return;
+        }
+    }
+}
 
 /**
  * TODO(P1): Add implementation
@@ -94,7 +252,17 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
  * @param frame_id id of frame whose 'evictable' status will be modified
  * @param set_evictable whether the given frame is evictable or not
  */
-void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {}
+void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {
+    std::unique_lock lk{lock_};
+
+    if(alive_map_.find(frame_id) == alive_map_.end())
+       throw std::runtime_error("the frame is wrong");
+    if(alive_map_[frame_id]->evictable_ == set_evictable)
+        return;
+    
+    curr_size_ += (set_evictable) ? 1 : -1;
+    alive_map_[frame_id]->evictable_ = set_evictable;
+}
 
 /**
  * TODO(P1): Add implementation
@@ -112,7 +280,20 @@ void ArcReplacer::SetEvictable(frame_id_t frame_id, bool set_evictable) {}
  *
  * @param frame_id id of frame to be removed
  */
-void ArcReplacer::Remove(frame_id_t frame_id) {}
+void ArcReplacer::Remove(frame_id_t frame_id) {
+    std::unique_lock lock{lock_};
+    if(alive_map_.find(frame_id) == alive_map_.end())return;
+    if(alive_map_[frame_id]->evictable_ == false)throw std::runtime_error("the page is not evictable");
+    if(alive_map_[frame_id]->arc_status_ == ArcStatus::MRU){
+        mru_.erase(alive_map_[frame_id]->list_it_);
+    }else if(alive_map_[frame_id]->arc_status_ == ArcStatus::MFU){
+        mfu_.erase(alive_map_[frame_id]->list_it_);
+    }
+   
+    alive_map_.erase(frame_id);
+    curr_size_--;
+
+}
 
 /**
  * TODO(P1): Add implementation
@@ -121,6 +302,8 @@ void ArcReplacer::Remove(frame_id_t frame_id) {}
  *
  * @return size_t
  */
-auto ArcReplacer::Size() -> size_t { return 0; }
+auto ArcReplacer::Size() -> size_t { 
+    return curr_size_;
+}
 
 }  // namespace bustub
