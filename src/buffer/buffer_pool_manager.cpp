@@ -240,6 +240,7 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
     header->pin_count_.fetch_add(1);
     replacer_->RecordAccess(frame_id, page_id, access_type);
     replacer_->SetEvictable(frame_id, false);
+    lock.unlock();
     return WritePageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -273,6 +274,7 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
     replacer_->RecordAccess(frame_id, page_id, access_type);
     replacer_->SetEvictable(frame_id, false);
 
+    lock.unlock();
     return WritePageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -347,6 +349,7 @@ auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_typ
     header->pin_count_.fetch_add(1);
     replacer_->RecordAccess(frame_id, page_id, access_type);
     replacer_->SetEvictable(frame_id, false);
+    lock.unlock();
     return ReadPageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -380,6 +383,7 @@ auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_typ
     replacer_->RecordAccess(frame_id, page_id, access_type);
     replacer_->SetEvictable(frame_id, false);
 
+    lock.unlock();
     return ReadPageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
