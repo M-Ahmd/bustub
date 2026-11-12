@@ -171,5 +171,9 @@ class BufferPoolManager {
    * stored inside of it. Additionally, you may also want to implement a helper function that returns either a shared
    * pointer to a `FrameHeader` that already has a page's data stored inside of it, or an index to said `FrameHeader`.
    */
+
+   void PageInMemory(frame_id_t frame);
+   void ReadPageFromDisk(frame_id_t   frame, page_id_t page);
+   void WritePageToDisk(frame_id_t frame, page_id_t page);
 };
 }  // namespace bustub

@@ -117,8 +117,9 @@ auto BufferPoolManager::Size() const -> size_t { return num_frames_; }
  *
  * @return The page ID of the newly allocated page.
  */
-auto BufferPoolManager::NewPage() -> page_id_t { UNIMPLEMENTED("TODO(P1): Add implementation."); }
-
+auto BufferPoolManager::NewPage() -> page_id_t { 
+  
+}
 /**
  * @brief Removes a page from the database, both on disk and in memory.
  *
@@ -180,7 +181,83 @@ auto BufferPoolManager::DeletePage(page_id_t page_id) -> bool { UNIMPLEMENTED("T
  * returns `std::nullopt`; otherwise, returns a `WritePageGuard` ensuring exclusive and mutable access to a page's data.
  */
 auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_type) -> std::optional<WritePageGuard> {
-  UNIMPLEMENTED("TODO(P1): Add implementation.");
+  frame_id_t frame_id = -1;
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  if(page_table_.find(page_id) != page_table_.end()){
+    frame_id = page_table_[page_id];
+    PageInMemory(frame_id);
+    return WritePageGuard(page_id, frames_[frame_id],
+                               replacer_, bpm_latch_,
+                               disk_scheduler_);
+  }
+  else{
+    if(!free_frames_.empty()){
+      frame_id = free_frames_.front();
+      free_frames_.pop_front();
+    }
+    else{
+      auto ret = replacer_->Evict();
+      if(!ret.has_value()){
+        return std::nullopt;
+      }
+      frame_id = ret.value();
+      std::shared_ptr<FrameHeader> header = frames_[frame_id];
+      if(header->is_dirty_){
+        WritePageToDisk(frame_id, header->page_id_);
+      }
+      page_table_.erase(header->page_id_);
+    }
+    ReadPageFromDisk(frame_id, page_id);
+    PageInMemory(frame_id);
+    return WritePageGuard(page_id, frames_[frame_id],
+                               replacer_, bpm_latch_,
+                               disk_scheduler_);
+  }
+  return std::nullopt;
+}
+
+/**
+*  functiion to help us mark the page when the page in the memory first case
+*/
+void BufferPoolManager::PageInMemory(frame_id_t frame){
+  if(frame < 0 ||frame >= frames_.size())
+    throw std::runtime_error("the frame is not indx");
+  std::shared_ptr<FrameHeader> frame_ptr = frames_[frame];
+  frame_ptr->pin_count_.fetch_add(1);
+  replacer_->SetEvictable(frame, false);
+}
+void BufferPoolManager::ReadPageFromDisk(frame_id_t frame_id, page_id_t page_id){
+    DiskRequest req;
+    req.is_write_ = 0;//it make some confuse there we will read the page that we
+    req.page_id_ = page_id;                  // will write in it
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->page_id_ = page_id;
+    header->is_dirty_ = false;
+
+    req.data_ = header->GetDataMut();
+    std::promise<bool> callback;
+    std::future<bool> call = callback.get_future();
+    req.callback_ = std::move(callback);
+    std::vector<DiskRequest> arr;
+    arr.emplace_back(std::move(req));
+    disk_scheduler_->Schedule(arr);
+    call.get();
+    page_table_[page_id] = frame_id;
+}
+void BufferPoolManager::WritePageToDisk(frame_id_t frame_id, page_id_t page_id){
+    DiskRequest req;
+    req.is_write_ = 1;//it make some confuse there we will read the page that we
+    req.page_id_ = page_id;                  // will write in it
+
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    req.data_ = header->GetDataMut();
+    std::promise<bool> callback;
+    std::future<bool> call = callback.get_future();
+    req.callback_ = std::move(callback);
+    std::vector<DiskRequest> arr;
+    arr.emplace_back(std::move(req));
+    disk_scheduler_->Schedule(arr);
+    call.get();
 }
 
 /**
@@ -208,7 +285,39 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
  * returns `std::nullopt`; otherwise, returns a `ReadPageGuard` ensuring shared and read-only access to a page's data.
  */
 auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_type) -> std::optional<ReadPageGuard> {
-  UNIMPLEMENTED("TODO(P1): Add implementation.");
+  frame_id_t frame_id = -1;
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  if(page_table_.find(page_id) != page_table_.end()){
+    frame_id = page_table_[page_id];
+    PageInMemory(frame_id);
+    return ReadPageGuard(page_id, frames_[frame_id],
+                               replacer_, bpm_latch_,
+                               disk_scheduler_);
+  }
+  else{
+    if(!free_frames_.empty()){
+      frame_id = free_frames_.front();
+      free_frames_.pop_front();
+    }
+    else{
+      auto ret = replacer_->Evict();
+      if(!ret.has_value()){
+        return std::nullopt;
+      }
+      frame_id = ret.value();
+      std::shared_ptr<FrameHeader> header = frames_[frame_id];
+      if(header->is_dirty_){
+        WritePageToDisk(frame_id, header->page_id_);
+      }
+      page_table_.erase(header->page_id_);
+    }
+    ReadPageFromDisk(frame_id, page_id);
+    PageInMemory(frame_id);
+    return ReadPageGuard(page_id, frames_[frame_id],
+                               replacer_, bpm_latch_,
+                               disk_scheduler_);
+  }
+  return std::nullopt;
 }
 
 /**
