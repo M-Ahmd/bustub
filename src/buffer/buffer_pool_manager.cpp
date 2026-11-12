@@ -118,7 +118,40 @@ auto BufferPoolManager::Size() const -> size_t { return num_frames_; }
  * @return The page ID of the newly allocated page.
  */
 auto BufferPoolManager::NewPage() -> page_id_t { 
+  std::lock_guard<std::mutex> lock(*bpm_latch_);
   
+  page_id_t page_id = next_page_id_.fetch_add(1);
+  
+  frame_id_t frame_id = -1;
+
+  if(free_frames_.empty()){    
+    auto ret = replacer_->Evict();
+    if(!ret.has_value()){
+      return -1;
+    }
+    frame_id = ret.value();
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    if(header->is_dirty_){
+      WritePageToDisk(frame_id, header->page_id_);
+    }
+    page_table_.erase(header->page_id_);
+  }
+  else{
+    frame_id = free_frames_.front();
+    free_frames_.pop_front();
+  }
+  
+  page_table_[page_id] = frame_id;
+  
+  std::shared_ptr<FrameHeader> header = frames_[frame_id];
+  header->page_id_ = page_id;
+  header->is_dirty_ = false;
+  
+  header->pin_count_.store(1);
+  replacer_->RecordAccess(frame_id, page_id);
+  replacer_->SetEvictable(frame_id, false);
+  
+  return page_id;
 }
 /**
  * @brief Removes a page from the database, both on disk and in memory.
@@ -185,7 +218,10 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
   std::unique_lock<std::mutex> lock(*bpm_latch_);
   if(page_table_.find(page_id) != page_table_.end()){
     frame_id = page_table_[page_id];
-    PageInMemory(frame_id);
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->pin_count_.fetch_add(1);
+    replacer_->RecordAccess(frame_id, page_id, access_type);
+    replacer_->SetEvictable(frame_id, false);
     return WritePageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -207,8 +243,18 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
       }
       page_table_.erase(header->page_id_);
     }
+
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->page_id_ = page_id;
+    header->is_dirty_ = false;
+
     ReadPageFromDisk(frame_id, page_id);
-    PageInMemory(frame_id);
+    page_table_[page_id] = frame_id;
+
+    header->pin_count_.store(1); // It's a new load, pin count is 1
+    replacer_->RecordAccess(frame_id, page_id, access_type);
+    replacer_->SetEvictable(frame_id, false);
+
     return WritePageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -220,7 +266,7 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
 *  functiion to help us mark the page when the page in the memory first case
 */
 void BufferPoolManager::PageInMemory(frame_id_t frame){
-  if(frame < 0 ||frame >= frames_.size())
+  if (frame < 0 || static_cast<size_t>(frame) >= frames_.size())
     throw std::runtime_error("the frame is not indx");
   std::shared_ptr<FrameHeader> frame_ptr = frames_[frame];
   frame_ptr->pin_count_.fetch_add(1);
@@ -289,7 +335,10 @@ auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_typ
   std::unique_lock<std::mutex> lock(*bpm_latch_);
   if(page_table_.find(page_id) != page_table_.end()){
     frame_id = page_table_[page_id];
-    PageInMemory(frame_id);
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->pin_count_.fetch_add(1);
+    replacer_->RecordAccess(frame_id, page_id, access_type);
+    replacer_->SetEvictable(frame_id, false);
     return ReadPageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);
@@ -311,8 +360,18 @@ auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_typ
       }
       page_table_.erase(header->page_id_);
     }
+
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->page_id_ = page_id;
+    header->is_dirty_ = false;
+
     ReadPageFromDisk(frame_id, page_id);
-    PageInMemory(frame_id);
+    page_table_[page_id] = frame_id;
+    
+    header->pin_count_.store(1);
+    replacer_->RecordAccess(frame_id, page_id, access_type);
+    replacer_->SetEvictable(frame_id, false);
+
     return ReadPageGuard(page_id, frames_[frame_id],
                                replacer_, bpm_latch_,
                                disk_scheduler_);

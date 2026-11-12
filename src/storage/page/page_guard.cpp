@@ -260,7 +260,7 @@ void WritePageGuard::Drop() {
   size_t old_pin = frame_->pin_count_.fetch_sub(1);
   if(old_pin == 1){
     std::lock_guard<std::mutex> lock(*bpm_latch_);
-    if(frame->pin_count_ == 0)
+    if(frame_->pin_count_ == 0)
       replacer_->SetEvictable(frame_->frame_id_, true);
   }
   frame_ = nullptr;
