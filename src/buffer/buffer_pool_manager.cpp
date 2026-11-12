@@ -147,9 +147,9 @@ auto BufferPoolManager::NewPage() -> page_id_t {
   header->page_id_ = page_id;
   header->is_dirty_ = false;
   
-  header->pin_count_.store(1);
+  header->pin_count_.store(0);
   replacer_->RecordAccess(frame_id, page_id);
-  replacer_->SetEvictable(frame_id, false);
+  replacer_->SetEvictable(frame_id, true);
   
   return page_id;
 }
@@ -172,7 +172,25 @@ auto BufferPoolManager::NewPage() -> page_id_t {
  * @param page_id The page ID of the page we want to delete.
  * @return `false` if the page exists but could not be deleted, `true` if the page didn't exist or deletion succeeded.
  */
-auto BufferPoolManager::DeletePage(page_id_t page_id) -> bool { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+auto BufferPoolManager::DeletePage(page_id_t page_id) -> bool { 
+  std::unique_lock<std::mutex> lock{*bpm_latch_};
+  if(page_table_.find(page_id) != page_table_.end())
+  {
+    frame_id_t frame_id = page_table_[page_id];
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    if(header->pin_count_.load() >= 1) 
+      return false;
+    else{
+      page_table_.erase(page_id);
+      header->page_id_ = -1;
+      header->Reset();
+      free_frames_.push_back(frame_id);
+      replacer_->Remove(frame_id);
+    }
+  }
+  disk_scheduler_->DeallocatePage(page_id);
+  return true;
+}
 
 /**
  * @brief Acquires an optional write-locked guard over a page of data. The user can specify an `AccessType` if needed.
@@ -262,16 +280,6 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
   return std::nullopt;
 }
 
-/**
-*  functiion to help us mark the page when the page in the memory first case
-*/
-void BufferPoolManager::PageInMemory(frame_id_t frame){
-  if (frame < 0 || static_cast<size_t>(frame) >= frames_.size())
-    throw std::runtime_error("the frame is not indx");
-  std::shared_ptr<FrameHeader> frame_ptr = frames_[frame];
-  frame_ptr->pin_count_.fetch_add(1);
-  replacer_->SetEvictable(frame, false);
-}
 void BufferPoolManager::ReadPageFromDisk(frame_id_t frame_id, page_id_t page_id){
     DiskRequest req;
     req.is_write_ = 0;//it make some confuse there we will read the page that we
@@ -524,7 +532,12 @@ void BufferPoolManager::FlushAllPages() { UNIMPLEMENTED("TODO(P1): Add implement
  * @return std::optional<size_t> The pin count if the page exists; otherwise, `std::nullopt`.
  */
 auto BufferPoolManager::GetPinCount(page_id_t page_id) -> std::optional<size_t> {
-  UNIMPLEMENTED("TODO(P1): Add implementation.");
+  std::unique_lock<std::mutex> lock{*bpm_latch_};
+  if(page_table_.find(page_id) == page_table_.end())
+    return std::nullopt;
+  frame_id_t frame_id = page_table_[page_id];
+  std::shared_ptr<FrameHeader> header = frames_[frame_id];
+  return header->pin_count_.load();
 }
 
 }  // namespace bustub
