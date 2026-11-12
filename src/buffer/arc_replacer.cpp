@@ -148,13 +148,20 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
  */
 void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_unused]] AccessType access_type) {
     std::unique_lock lock{latch_};
-    ArcStatus status;
-    if(alive_map_.find(frame_id) != alive_map_.end())
-        status =  alive_map_[frame_id]->arc_status_;
+    auto alive_it = alive_map_.find(frame_id);
+    if (alive_it != alive_map_.end()) {
+        auto &entry = alive_it->second;
+        if (entry->arc_status_ == ArcStatus::MRU) {
+            mfu_.splice(mfu_.end(), mru_, entry->list_it_);
+            entry->arc_status_ = ArcStatus::MFU;
+        } else if (entry->arc_status_ == ArcStatus::MFU) {
+            mfu_.splice(mfu_.end(), mfu_, entry->list_it_);
+        }
+        return;
+    }
 
-    else if(ghost_map_.find(page_id) != ghost_map_.end())
-        status =  ghost_map_[page_id]->arc_status_;
-    else {
+    auto ghost_it = ghost_map_.find(page_id);
+    if (ghost_it == ghost_map_.end()) {
         if(mru_.size() + mru_ghost_.size() == replacer_size_)
         {
             page_id_t page = mru_ghost_.front();
@@ -166,61 +173,52 @@ void ArcReplacer::RecordAccess(frame_id_t frame_id, page_id_t page_id, [[maybe_u
             mfu_ghost_.pop_front();
             ghost_map_.erase(page);
         }
-        alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MRU);
-        auto it = mru_.insert(mru_.end(), frame_id);
-        alive_map_[frame_id]->list_it_ = it;
-        return ;
+        auto entry = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MRU);
+        entry->list_it_ = mru_.insert(mru_.end(), frame_id);
+        alive_map_[frame_id] = std::move(entry);
+        return;
     }
-    
+
+    auto status = ghost_it->second->arc_status_;
     switch(status){
-        case ArcStatus::MRU: {
-            mru_.erase(alive_map_[frame_id]->list_it_);
-            auto new_it = mfu_.insert(mfu_.end(), frame_id);
-            alive_map_[frame_id]->list_it_ = new_it;
-            alive_map_[frame_id]->arc_status_ = ArcStatus::MFU;
-            break;
-        }
-        case ArcStatus::MFU: {
-            mfu_.erase(alive_map_[frame_id]->list_it_);
-            auto new_it = mfu_.insert(mfu_.end(), frame_id);
-            alive_map_[frame_id]->list_it_ = new_it;
-            break;
-        }
         case ArcStatus::MRU_GHOST: {
-            if(mru_ghost_.size() >= mfu_ghost_.size())
+            if(mru_ghost_.size() >= mfu_ghost_.size()) {
                 mru_target_size_++;
-            else
-            {
-                size_t res;
-                if(mru_ghost_.size() <= 0)res = 0;
-                else res = mfu_ghost_.size() / mru_ghost_.size();
+            } else {
+                size_t res = mfu_ghost_.size() / mru_ghost_.size();
                 mru_target_size_ += res;
-                mru_target_size_ = std::min(mru_target_size_, replacer_size_);
             }
-            mru_ghost_.erase(ghost_map_[page_id]->ghost_it_);
-            auto new_it = mfu_.insert(mfu_.end(), frame_id);
-            alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MFU);
-            alive_map_[frame_id]->list_it_ = new_it;
-            ghost_map_.erase(page_id);
+            mru_target_size_ = std::min(mru_target_size_, replacer_size_);
+            mru_ghost_.erase(ghost_it->second->ghost_it_);
+            auto entry = ghost_it->second;
+            ghost_map_.erase(ghost_it);
+            entry->page_id_ = page_id;
+            entry->frame_id_ = frame_id;
+            entry->evictable_ = false;
+            entry->arc_status_ = ArcStatus::MFU;
+            entry->list_it_ = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id] = std::move(entry);
             break;
         }
         case ArcStatus::MFU_GHOST: {
-            if(mru_ghost_.size() <= mfu_ghost_.size())
-                mru_target_size_--;
-            else{
-                size_t res;
-                if(mfu_ghost_.size() <= 0)res = 0;
-                else res = mru_ghost_.size() / mfu_ghost_.size();
-                if(int(mru_target_size_) - int(res) < 0)
-                    mru_target_size_ = 0;
-                else 
-                    mru_target_size_ = mru_target_size_ - res;
+            size_t res = 1;
+            if(mru_ghost_.size() > mfu_ghost_.size()) {
+                res = mru_ghost_.size() / mfu_ghost_.size();
             }
-            mfu_ghost_.erase(ghost_map_[page_id]->ghost_it_);
-            auto new_it = mfu_.insert(mfu_.end(), frame_id);
-            alive_map_[frame_id] = std::make_shared<FrameStatus>(page_id, frame_id, false, ArcStatus::MFU);
-            alive_map_[frame_id]->list_it_ = new_it;
-            ghost_map_.erase(page_id);
+            if(mru_target_size_ >= res) {
+                mru_target_size_ -= res;
+            } else {
+                mru_target_size_ = 0;
+            }
+            mfu_ghost_.erase(ghost_it->second->ghost_it_);
+            auto entry = ghost_it->second;
+            ghost_map_.erase(ghost_it);
+            entry->page_id_ = page_id;
+            entry->frame_id_ = frame_id;
+            entry->evictable_ = false;
+            entry->arc_status_ = ArcStatus::MFU;
+            entry->list_it_ = mfu_.insert(mfu_.end(), frame_id);
+            alive_map_[frame_id] = std::move(entry);
             break;
         }
         default: {
@@ -297,6 +295,7 @@ void ArcReplacer::Remove(frame_id_t frame_id) {
  * @return size_t
  */
 auto ArcReplacer::Size() -> size_t { 
+    std::unique_lock lock{latch_};
     return curr_size_;
 }
 

@@ -117,41 +117,8 @@ auto BufferPoolManager::Size() const -> size_t { return num_frames_; }
  *
  * @return The page ID of the newly allocated page.
  */
-auto BufferPoolManager::NewPage() -> page_id_t { 
-  std::lock_guard<std::mutex> lock(*bpm_latch_);
-  
-  page_id_t page_id = next_page_id_.fetch_add(1);
-  
-  frame_id_t frame_id = -1;
-
-  if(free_frames_.empty()){    
-    auto ret = replacer_->Evict();
-    if(!ret.has_value()){
-      return -1;
-    }
-    frame_id = ret.value();
-    std::shared_ptr<FrameHeader> header = frames_[frame_id];
-    if(header->is_dirty_){
-      WritePageToDisk(frame_id, header->page_id_);
-    }
-    page_table_.erase(header->page_id_);
-  }
-  else{
-    frame_id = free_frames_.front();
-    free_frames_.pop_front();
-  }
-  
-  page_table_[page_id] = frame_id;
-  
-  std::shared_ptr<FrameHeader> header = frames_[frame_id];
-  header->page_id_ = page_id;
-  header->is_dirty_ = false;
-  
-  header->pin_count_.store(0);
-  replacer_->RecordAccess(frame_id, page_id);
-  replacer_->SetEvictable(frame_id, true);
-  
-  return page_id;
+auto BufferPoolManager::NewPage() -> page_id_t {
+  return next_page_id_.fetch_add(1);
 }
 /**
  * @brief Removes a page from the database, both on disk and in memory.
@@ -261,9 +228,11 @@ auto BufferPoolManager::CheckedWritePage(page_id_t page_id, AccessType access_ty
         WritePageToDisk(frame_id, header->page_id_);
       }
       page_table_.erase(header->page_id_);
+      header->Reset();
     }
 
     std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->Reset();
     header->page_id_ = page_id;
     header->is_dirty_ = false;
 
@@ -370,9 +339,11 @@ auto BufferPoolManager::CheckedReadPage(page_id_t page_id, AccessType access_typ
         WritePageToDisk(frame_id, header->page_id_);
       }
       page_table_.erase(header->page_id_);
+      header->Reset();
     }
 
     std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    header->Reset();
     header->page_id_ = page_id;
     header->is_dirty_ = false;
 
@@ -460,7 +431,20 @@ auto BufferPoolManager::ReadPage(page_id_t page_id, AccessType access_type) -> R
  * @param page_id The page ID of the page to be flushed.
  * @return `false` if the page could not be found in the page table; otherwise, `true`.
  */
-auto BufferPoolManager::FlushPageUnsafe(page_id_t page_id) -> bool { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+auto BufferPoolManager::FlushPageUnsafe(page_id_t page_id) -> bool {
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  auto it = page_table_.find(page_id);
+  if (it == page_table_.end()) {
+    return false;
+  }
+  frame_id_t frame_id = it->second;
+  std::shared_ptr<FrameHeader> header = frames_[frame_id];
+  if (header->is_dirty_) {
+    WritePageToDisk(frame_id, page_id);
+    header->is_dirty_ = false;
+  }
+  return true;
+}
 
 /**
  * @brief Flushes a page's data out to disk safely.
@@ -480,7 +464,30 @@ auto BufferPoolManager::FlushPageUnsafe(page_id_t page_id) -> bool { UNIMPLEMENT
  * @param page_id The page ID of the page to be flushed.
  * @return `false` if the page could not be found in the page table; otherwise, `true`.
  */
-auto BufferPoolManager::FlushPage(page_id_t page_id) -> bool { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+auto BufferPoolManager::FlushPage(page_id_t page_id) -> bool {
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  auto it = page_table_.find(page_id);
+  if (it == page_table_.end()) {
+    return false;
+  }
+  frame_id_t frame_id = it->second;
+  std::shared_ptr<FrameHeader> header = frames_[frame_id];
+  header->pin_count_.fetch_add(1);
+  replacer_->SetEvictable(frame_id, false);
+  lock.unlock();
+
+  header->rwlatch_.lock_shared();
+  lock.lock();
+  if (header->is_dirty_) {
+    WritePageToDisk(frame_id, page_id);
+    header->is_dirty_ = false;
+  }
+  header->rwlatch_.unlock_shared();
+  if (header->pin_count_.fetch_sub(1) == 1) {
+    replacer_->SetEvictable(frame_id, true);
+  }
+  return true;
+}
 
 /**
  * @brief Flushes all page data that is in memory to disk unsafely.
@@ -495,7 +502,16 @@ auto BufferPoolManager::FlushPage(page_id_t page_id) -> bool { UNIMPLEMENTED("TO
  *
  * TODO(P1): Add implementation
  */
-void BufferPoolManager::FlushAllPagesUnsafe() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+void BufferPoolManager::FlushAllPagesUnsafe() {
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  for (const auto &[page_id, frame_id] : page_table_) {
+    std::shared_ptr<FrameHeader> header = frames_[frame_id];
+    if (header->is_dirty_) {
+      WritePageToDisk(frame_id, page_id);
+      header->is_dirty_ = false;
+    }
+  }
+}
 
 /**
  * @brief Flushes all page data that is in memory to disk safely.
@@ -509,7 +525,19 @@ void BufferPoolManager::FlushAllPagesUnsafe() { UNIMPLEMENTED("TODO(P1): Add imp
  *
  * TODO(P1): Add implementation
  */
-void BufferPoolManager::FlushAllPages() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+void BufferPoolManager::FlushAllPages() {
+  std::vector<page_id_t> page_ids;
+  {
+    std::unique_lock<std::mutex> lock(*bpm_latch_);
+    page_ids.reserve(page_table_.size());
+    for (const auto &[page_id, _] : page_table_) {
+      page_ids.push_back(page_id);
+    }
+  }
+  for (page_id_t page_id : page_ids) {
+    FlushPage(page_id);
+  }
+}
 
 /**
  * @brief Retrieves the pin count of a page. If the page does not exist in memory, return `std::nullopt`.

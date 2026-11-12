@@ -137,7 +137,25 @@ auto ReadPageGuard::IsDirty() const -> bool {
  *
  * TODO(P1): Add implementation.
  */
-void ReadPageGuard::Flush() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+void ReadPageGuard::Flush() {
+  BUSTUB_ENSURE(is_valid_, "tried to use an invalid read guard");
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  if (!frame_->is_dirty_) {
+    return;
+  }
+  DiskRequest req;
+  req.is_write_ = true;
+  req.page_id_ = page_id_;
+  req.data_ = frame_->GetDataMut();
+  auto callback = disk_scheduler_->CreatePromise();
+  auto future = callback.get_future();
+  req.callback_ = std::move(callback);
+  std::vector<DiskRequest> requests;
+  requests.push_back(std::move(req));
+  disk_scheduler_->Schedule(requests);
+  future.get();
+  frame_->is_dirty_ = false;
+}
 
 /**
  * @brief Manually drops a valid `ReadPageGuard`'s data. If this guard is invalid, this function does nothing.
@@ -151,17 +169,16 @@ void ReadPageGuard::Flush() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
  * TODO(P1): Add implementation.
  */
 void ReadPageGuard::Drop() {
-  if(frame_ == nullptr) return;
-
-  frame_->rwlatch_.unlock_shared();
-
-  size_t old_pin = frame_->pin_count_.fetch_sub(1);
-  if(old_pin == 1){
-    std::lock_guard<std::mutex> lock{*bpm_latch_};
-
-    if(frame_->pin_count_.load() == 0)
-      replacer_->SetEvictable(frame_->frame_id_, true);
+  if (!is_valid_ || frame_ == nullptr) {
+    return;
   }
+  is_valid_ = false;
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  frame_->rwlatch_.unlock_shared();
+  if (frame_->pin_count_.fetch_sub(1) == 1) {
+    replacer_->SetEvictable(frame_->frame_id_, true);
+  }
+  lock.unlock();
   frame_ = nullptr;
   replacer_ = nullptr;
   bpm_latch_ = nullptr;
@@ -303,7 +320,25 @@ auto WritePageGuard::IsDirty() const -> bool {
  *
  * TODO(P1): Add implementation.
  */
-void WritePageGuard::Flush() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
+void WritePageGuard::Flush() {
+  BUSTUB_ENSURE(is_valid_, "tried to use an invalid write guard");
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  if (!frame_->is_dirty_) {
+    return;
+  }
+  DiskRequest req;
+  req.is_write_ = true;
+  req.page_id_ = page_id_;
+  req.data_ = frame_->GetDataMut();
+  auto callback = disk_scheduler_->CreatePromise();
+  auto future = callback.get_future();
+  req.callback_ = std::move(callback);
+  std::vector<DiskRequest> requests;
+  requests.push_back(std::move(req));
+  disk_scheduler_->Schedule(requests);
+  future.get();
+  frame_->is_dirty_ = false;
+}
 
 /**
  * @brief Manually drops a valid `WritePageGuard`'s data. If this guard is invalid, this function does nothing.
@@ -317,14 +352,16 @@ void WritePageGuard::Flush() { UNIMPLEMENTED("TODO(P1): Add implementation."); }
  * TODO(P1): Add implementation.
  */
 void WritePageGuard::Drop() {
-  if (frame_ == nullptr) return;
-  frame_->rwlatch_.unlock();
-  size_t old_pin = frame_->pin_count_.fetch_sub(1);
-  if(old_pin == 1){
-    std::lock_guard<std::mutex> lock(*bpm_latch_);
-    if(frame_->pin_count_ == 0)
-      replacer_->SetEvictable(frame_->frame_id_, true);
+  if (!is_valid_ || frame_ == nullptr) {
+    return;
   }
+  is_valid_ = false;
+  std::unique_lock<std::mutex> lock(*bpm_latch_);
+  frame_->rwlatch_.unlock();
+  if (frame_->pin_count_.fetch_sub(1) == 1) {
+    replacer_->SetEvictable(frame_->frame_id_, true);
+  }
+  lock.unlock();
   frame_ = nullptr;
   replacer_ = nullptr;
   bpm_latch_ = nullptr;
