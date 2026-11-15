@@ -31,7 +31,11 @@ namespace bustub {
  * @param max_size Maximal size of the page
  */
 INDEX_TEMPLATE_ARGUMENTS
-void B_PLUS_TREE_INTERNAL_PAGE_TYPE::Init(int max_size) { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+void B_PLUS_TREE_INTERNAL_PAGE_TYPE::Init(int max_size) {
+  SetMaxSize(max_size_);
+  SetSize(0);
+  SetPageType(IndexPageType::INTERNAL_PAGE);
+}
 
 /**
  * @brief Helper method to get/set the key associated with input "index"(a.k.a
@@ -42,7 +46,9 @@ void B_PLUS_TREE_INTERNAL_PAGE_TYPE::Init(int max_size) { UNIMPLEMENTED("TODO(P2
  */
 INDEX_TEMPLATE_ARGUMENTS
 auto B_PLUS_TREE_INTERNAL_PAGE_TYPE::KeyAt(int index) const -> KeyType {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  if(index <= 0 || index >= INTERNAL_PAGE_SLOT_CNT)
+    throw std::runtime_error("Index out of bounds");
+  return key_array_[index];
 }
 
 /**
@@ -53,7 +59,9 @@ auto B_PLUS_TREE_INTERNAL_PAGE_TYPE::KeyAt(int index) const -> KeyType {
  */
 INDEX_TEMPLATE_ARGUMENTS
 void B_PLUS_TREE_INTERNAL_PAGE_TYPE::SetKeyAt(int index, const KeyType &key) {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  if(index < 0 || index >= INTERNAL_PAGE_SLOT_CNT)
+    throw std::runtime_error("Index out of bounds");
+  key_array_[index] = key;
 }
 
 /**
@@ -65,7 +73,9 @@ void B_PLUS_TREE_INTERNAL_PAGE_TYPE::SetKeyAt(int index, const KeyType &key) {
  */
 INDEX_TEMPLATE_ARGUMENTS
 auto B_PLUS_TREE_INTERNAL_PAGE_TYPE::ValueAt(int index) const -> ValueType {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  if(index < 0 || index >= INTERNAL_PAGE_SLOT_CNT)
+    throw std::runtime_error("Index out of bounds");
+  return page_id_array_[index];
 }
 
 // valuetype for internalNode should be page id_t
