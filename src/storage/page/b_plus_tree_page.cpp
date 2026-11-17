@@ -56,8 +56,11 @@ IndexPageType BPlusTreePage::GetPageType(){
  * Generally, min page size == max page size / 2
  * But whether you will take ceil() or floor() depends on your implementation
  */
-auto BPlusTreePage::GetMinSize() const -> int { 
-    return std::ceil(max_size_ / 2.0) - 1;
+auto BPlusTreePage::GetMinSize() const -> int {
+  if (IsLeafPage()) {
+    return max_size_ / 2;
+  }
+  return (max_size_ + 1) / 2;
 }
 
 }  // namespace bustub
