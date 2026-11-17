@@ -48,7 +48,9 @@ auto BPlusTreePage::GetMaxSize() const -> int {
 void BPlusTreePage::SetMaxSize(int size) { 
     max_size_ = size;
 }
-
+IndexPageType BPlusTreePage::GetPageType(){
+    return page_type_;
+}
 /*
  * Helper method to get min page size
  * Generally, min page size == max page size / 2

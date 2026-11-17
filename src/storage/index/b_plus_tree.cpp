@@ -72,9 +72,80 @@ auto BPLUSTREE_TYPE::GetValue(const KeyType &key, std::vector<ValueType> *result
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  //UNIMPLEMENTED("TODO(P2): Add implementation.");
   // Declaration of context instance. Using the Context is not necessary but advised.
   Context ctx;
+  ctx.root_page_id_ = GetRootPageId(); 
+  if(ctx.root_page_id_ == INVALID_PAGE_ID){
+    auto root_page_ = bpm_->NewPage();
+    ctx.root_page_id_ = root_page_;
+    auto root_ = bpm_->WritePage(root_page_);
+    // i cannot contunue ???? i allocated a page i have a look for the root page
+    // how to write to this page_guard ?
+    auto leaf_node = root_.AsMut<LeafPage>();
+    leaf_node->Init(leaf_max_size_);
+    leaf_node->SetKeyAt(0, key);
+    leaf_node->SetValueAt(0, value);
+    leaf_node->SetSize(1);
+
+    auto header_gaurd = bpm_->WritePage(header_page_id_);
+    auto header_node = header_gaurd.AsMut<BPlusTreeHeaderPage>();
+    header_node->root_page_id_ = root_page_;
+    return true;
+  } else {
+    WritePageGuard current_guard = bpm_->WritePage(ctx.root_page_id_);
+    
+    auto current_page = current_guard.AsMut<BPlusTreePage>();
+
+    while (!current_page->IsLeafPage()) {
+      auto internal_node = current_guard.AsMut<InternalPage>();
+
+      int child_index = 1;
+      int internal_size = internal_node->GetSize();
+      while(child_index < internal_size && comparator_(internal_node->KeyAt(child_index), key) <= 0){
+        child_index++;
+      }
+      page_id_t child_page_id = internal_node->ValueAt(child_index - 1);
+
+      ctx.write_set_.push_back(std::move(current_guard));
+
+      current_guard = bpm_->WritePage(child_page_id);
+      current_page = current_guard.AsMut<BPlusTreePage>();
+    }
+
+    auto leaf_node = current_guard.AsMut<LeafPage>();
+    int size = leaf_node->GetSize();
+
+    if(size < leaf_node->GetMaxSize()){
+      int insert_index = 0;
+      while (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) < 0) {
+        insert_index++;
+      }
+
+      if (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) == 0) {
+        return false; 
+      }
+
+      for (int i = size; i > insert_index; --i) {
+        leaf_node->SetKeyAt(i, leaf_node->KeyAt(i - 1));
+        leaf_node->SetValueAt(i, leaf_node->ValueAt(i - 1));
+      }
+
+      leaf_node->SetKeyAt(insert_index, key);
+      leaf_node->SetValueAt(insert_index, value);
+    
+      leaf_node->SetSize(size + 1);
+      return true;
+    }else{// if the leaf are full we will do the split logic 
+
+    }
+    
+
+  }
+  
+  return true;
+
+
 }
 
 /*****************************************************************************
@@ -132,7 +203,13 @@ auto BPLUSTREE_TYPE::End() -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add 
  * You may want to implement this while implementing Task #3.
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::GetRootPageId() -> page_id_t { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::GetRootPageId() -> page_id_t { 
+  ReadPageGuard guard = bpm_->ReadPage(header_page_id_);
+  
+  auto header_page = guard.As<BPlusTreeHeaderPage>();
+
+  return header_page->root_page_id_;
+}
 
 template class BPlusTree<GenericKey<4>, RID, GenericComparator<4>>;
 
