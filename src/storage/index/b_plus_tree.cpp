@@ -96,12 +96,19 @@ void BPLUSTREE_TYPE::InsertInFatherThatExist(const KeyType &mid_key, page_id_t r
   ctx.write_set_.pop_back();
 
   auto *father_page = father_guard.AsMut<InternalPage>();
-  int index = 1;
   int max = father_page->GetSize();
 
-  while (index < max && comparator_(mid_key, father_page->KeyAt(index)) > 0) {
-    index++;
+  int left_idx = 1;
+  int right_idx = max;
+  while (left_idx < right_idx) {
+    int mid = left_idx + (right_idx - left_idx) / 2;
+    if (comparator_(father_page->KeyAt(mid), mid_key) < 0) {
+      left_idx = mid + 1;
+    } else {
+      right_idx = mid;
+    }
   }
+  int index = left_idx;
 
   for (int i = max; i > index; --i) {
     father_page->SetKeyAt(i, father_page->KeyAt(i - 1));
@@ -183,12 +190,17 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   while (!current_page->IsLeafPage()) {
     auto *internal_node = current_guard.AsMut<InternalPage>();
 
-    int child_index = 1;
-    int internal_size = internal_node->GetSize();
-    while (child_index < internal_size && comparator_(internal_node->KeyAt(child_index), key) <= 0) {
-      child_index++;
+    int left_idx = 1;
+    int right_idx = internal_node->GetSize();
+    while (left_idx < right_idx) {
+      int mid = left_idx + (right_idx - left_idx) / 2;
+      if (comparator_(internal_node->KeyAt(mid), key) <= 0) {
+        left_idx = mid + 1;
+      } else {
+        right_idx = mid;
+      }
     }
-    page_id_t child_page_id = internal_node->ValueAt(child_index - 1);
+    page_id_t child_page_id = internal_node->ValueAt(left_idx - 1);
 
     ctx.write_set_.push_back(std::move(current_guard));
 
@@ -199,10 +211,17 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   auto *leaf_node = current_guard.AsMut<LeafPage>();
   int size = leaf_node->GetSize();
 
-  int insert_index = 0;
-  while (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) < 0) {
-    insert_index++;
+  int left_idx = 0;
+  int right_idx = size;
+  while (left_idx < right_idx) {
+    int mid = left_idx + (right_idx - left_idx) / 2;
+    if (comparator_(leaf_node->KeyAt(mid), key) < 0) {
+      left_idx = mid + 1;
+    } else {
+      right_idx = mid;
+    }
   }
+  int insert_index = left_idx;
 
   if (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) == 0) {
     return false;
