@@ -76,6 +76,48 @@ class BPlusTreeLeafPage : public BPlusTreePage {
   void SetKeyAt(int index, const KeyType &key);
   void SetValueAt(int index, const ValueType &value);
   auto ValueAt(int index) const -> ValueType;
+
+  auto IsTombstone(int index) const -> bool {
+    for (size_t i = 0; i < num_tombstones_; ++i) {
+      if (tombstones_[i] == static_cast<size_t>(index)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  auto RemoveTombstone(int index) -> bool {
+    for (size_t i = 0; i < num_tombstones_; ++i) {
+      if (tombstones_[i] == static_cast<size_t>(index)) {
+        for (size_t j = i; j + 1 < num_tombstones_; ++j) {
+          tombstones_[j] = tombstones_[j + 1];
+        }
+        --num_tombstones_;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void ShiftTombstones(int insert_index) {
+    for (size_t i = 0; i < num_tombstones_; ++i) {
+      if (tombstones_[i] >= static_cast<size_t>(insert_index)) {
+        tombstones_[i]++;
+      }
+    }
+  }
+
+  void SplitTombstones(BPlusTreeLeafPage *recipient, int mid_index) {
+    size_t remaining_count = 0;
+    for (size_t i = 0; i < num_tombstones_; ++i) {
+      if (tombstones_[i] >= static_cast<size_t>(mid_index)) {
+        recipient->tombstones_[recipient->num_tombstones_++] = tombstones_[i] - mid_index;
+      } else {
+        tombstones_[remaining_count++] = tombstones_[i];
+      }
+    }
+    num_tombstones_ = remaining_count;
+  }
   /**
    * @brief for test only return a string representing all keys in
    * this leaf page formatted as "(tombkey1, tombkey2, ...|key1,key2,key3,...)"

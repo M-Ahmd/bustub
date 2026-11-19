@@ -223,14 +223,22 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   }
   int insert_index = left_idx;
 
+  //we need to make sure that he is not in the tomestone
   if (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) == 0) {
+    if (leaf_node->IsTombstone(insert_index)) {
+      leaf_node->RemoveTombstone(insert_index);
+      leaf_node->SetValueAt(insert_index, value);
+      return true;
+    }
     return false;
   }
 
+  //shift the tomestone 
   for (int i = size; i > insert_index; --i) {
     leaf_node->SetKeyAt(i, leaf_node->KeyAt(i - 1));
     leaf_node->SetValueAt(i, leaf_node->ValueAt(i - 1));
   }
+  leaf_node->ShiftTombstones(insert_index);
 
   leaf_node->SetKeyAt(insert_index, key);
   leaf_node->SetValueAt(insert_index, value);
@@ -248,6 +256,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   int mid_index = leaf_node->GetMinSize();
   int j = 0;
 
+  //copy the tomestone too
   for (int i = mid_index; i < leaf_node->GetMaxSize(); i++) {
     new_leaf_page->SetKeyAt(j, leaf_node->KeyAt(i));
     new_leaf_page->SetValueAt(j, leaf_node->ValueAt(i));
@@ -256,6 +265,8 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
 
   new_leaf_page->ChangeSizeBy(j);
   leaf_node->ChangeSizeBy(-1 * j);
+
+  leaf_node->SplitTombstones(new_leaf_page, mid_index);
 
   page_id_t next_before_split = leaf_node->GetNextPageId();
   new_leaf_page->SetNextPageId(next_before_split);
