@@ -128,6 +128,11 @@ class BPlusTree {
 
   auto ToPrintableBPlusTree(page_id_t root_id) -> PrintableBPlusTree;
 
+  auto insert_in_father_not_exist(KeyType midd, page_id_t left, page_id_t right) -> WritePageGuard;
+
+
+  void insert_in_father_that_exsit(KeyType midd, page_id_t left, page_id_t right, Context &ctx);
+
   // member variable
   std::string index_name_;
   KeyComparator comparator_;
