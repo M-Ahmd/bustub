@@ -88,6 +88,35 @@ class BPlusTreeLeafPage : public BPlusTreePage {
     return false;
   }
 
+  void RemoveAt(int index) {
+    if (index < 0 || index >= GetSize()) {
+      return;
+    }
+    for (int i = index; i < GetSize() - 1; i++) {
+      key_array_[i] = key_array_[i + 1];
+      rid_array_[i] = rid_array_[i + 1];
+    }
+    ChangeSizeBy(-1);
+    for (size_t i = 0; i < num_tombstones_; ++i) {
+      if (tombstones_[i] > static_cast<size_t>(index)) {
+        tombstones_[i]--;
+      }
+    }
+  }
+
+  auto PopFrontTombstone() -> size_t {
+    if (num_tombstones_ == 0) {
+      return 0;
+    }
+    size_t oldest = tombstones_[0];
+    for (size_t i = 0; i + 1 < num_tombstones_; ++i) {
+      tombstones_[i] = tombstones_[i + 1];
+    }
+    --num_tombstones_;
+    return oldest;
+  }
+
+  
   auto RemoveTombstone(int index) -> bool {
     for (size_t i = 0; i < num_tombstones_; ++i) {
       if (tombstones_[i] == static_cast<size_t>(index)) {

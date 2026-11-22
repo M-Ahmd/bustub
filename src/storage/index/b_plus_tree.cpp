@@ -16,6 +16,7 @@
 #include "common/config.h"
 #include "storage/index/b_plus_tree_debug.h"
 #include "storage/page/b_plus_tree_internal_page.h"
+#include "storage/page/b_plus_tree_leaf_page.h"
 #include "storage/page/b_plus_tree_page.h"
 #include "storage/page/page_guard.h"
 
@@ -354,13 +355,28 @@ void BPLUSTREE_TYPE::Remove(const KeyType &key) {
   if (static_cast<size_t>(LEAF_PAGE_TOMB_CNT) > leaf_node->TomestoneSize()) {
     leaf_node->PushTombstone(static_cast<size_t>(key_idx));
     return;
-  }else {
-    // do the logic of the tomestone
-    //if LEAF_PAGE_TOMB_CNT == 0 go phisical direct else
-    //find the first element[0] and delete it phisical
-    //update indexes and shift if the new key that will
-    //delete is after him update this indx too
-    //place the key in the back  
+  } else {
+    if (LEAF_PAGE_TOMB_CNT == 0) {
+      leaf_node->RemoveAt(key_idx);
+    } else {
+      size_t oldest_idx = leaf_node->PopFrontTombstone();
+      leaf_node->RemoveAt(static_cast<int>(oldest_idx));
+      if (static_cast<size_t>(key_idx) > oldest_idx) {
+        key_idx--;
+      }
+      leaf_node->PushTombstone(static_cast<size_t>(key_idx));
+    }
+    //root and size is 0 remove it
+    if (current_node.GetPageId() == ctx.root_page_id_) {
+      if (leaf_node->GetSize() == 0) {
+        header_node->root_page_id_ = INVALID_PAGE_ID;
+      }
+      return;
+    }
+    //leaf and size is not less than minsize
+    if (leaf_node->GetSize() >= leaf_node->GetMinSize()) {
+      return;
+    }
 
   }
 
