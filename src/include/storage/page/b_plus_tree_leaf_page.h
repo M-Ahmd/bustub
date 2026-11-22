@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,7 +77,8 @@ class BPlusTreeLeafPage : public BPlusTreePage {
   void SetKeyAt(int index, const KeyType &key);
   void SetValueAt(int index, const ValueType &value);
   auto ValueAt(int index) const -> ValueType;
-
+  void PushTombstone(size_t key_indx);
+  auto TomestoneSize() const -> size_t;
   auto IsTombstone(int index) const -> bool {
     for (size_t i = 0; i < num_tombstones_; ++i) {
       if (tombstones_[i] == static_cast<size_t>(index)) {

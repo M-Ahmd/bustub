@@ -11,8 +11,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "storage/index/b_plus_tree.h"
+#include <exception>
 #include "buffer/traced_buffer_pool_manager.h"
+#include "common/config.h"
 #include "storage/index/b_plus_tree_debug.h"
+#include "storage/page/b_plus_tree_internal_page.h"
+#include "storage/page/b_plus_tree_page.h"
+#include "storage/page/page_guard.h"
 
 namespace bustub {
 
@@ -299,7 +304,69 @@ FULL_INDEX_TEMPLATE_ARGUMENTS
 void BPLUSTREE_TYPE::Remove(const KeyType &key) {
   // Declaration of context instance.
   Context ctx;
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  ctx.header_page_ = bpm_->WritePage(header_page_id_);
+  auto *header_node = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
+  ctx.root_page_id_ = header_node->root_page_id_;
+  if (ctx.root_page_id_ == INVALID_PAGE_ID)return;
+  //search until you find key that you want to delete
+  WritePageGuard current_node = bpm_->WritePage(ctx.root_page_id_);
+  auto *current = current_node.AsMut<BPlusTreePage>();
+  while(!current->IsLeafPage()){
+    auto * internal_node = current_node.AsMut<InternalPage>();
+    int left_idx = 1;
+    int right_idx = internal_node->GetSize();
+    while(left_idx < right_idx){
+      int mid = left_idx + (right_idx - left_idx) / 2;
+      if(comparator_(internal_node->KeyAt(mid), key) <= 0){
+        left_idx = mid + 1;
+      }
+      else {
+        right_idx = mid;
+      }
+    }
+    page_id_t child_page_id = internal_node->ValueAt(left_idx - 1);
+    ctx.write_set_.push_back(std::move(current_node));
+
+    current_node = bpm_->WritePage(child_page_id);
+    current = current_node.AsMut<BPlusTreePage>();
+  }
+  LeafPage *leaf_node = current_node.AsMut<LeafPage>();
+  int size = leaf_node->GetSize();
+
+  int left_idx = 0;
+  int right_idx = size;
+  while (left_idx < right_idx) {
+    int mid = left_idx + (right_idx - left_idx) / 2;
+    if (comparator_(leaf_node->KeyAt(mid), key) < 0) {
+      left_idx = mid + 1;
+    } else {
+      right_idx = mid;
+    }
+  }
+  int key_idx = left_idx;
+
+  // Key not found or already tombstoned
+  if (key_idx >= size || comparator_(leaf_node->KeyAt(key_idx), key) != 0 || leaf_node->IsTombstone(key_idx)) {
+    return;
+  }
+
+  // If the tombstone buffer is not full, just add it as a tombstone
+  if (static_cast<size_t>(LEAF_PAGE_TOMB_CNT) > leaf_node->TomestoneSize()) {
+    leaf_node->PushTombstone(static_cast<size_t>(key_idx));
+    return;
+  }else {
+    // do the logic of the tomestone
+    //if LEAF_PAGE_TOMB_CNT == 0 go phisical direct else
+    //find the first element[0] and delete it phisical
+    //update indexes and shift if the new key that will
+    //delete is after him update this indx too
+    //place the key in the back  
+
+  }
+
+
+
+  
 }
 
 /*****************************************************************************

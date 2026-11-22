@@ -10,10 +10,12 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include <cstddef>
 #include <sstream>
 
 #include "common/exception.h"
 #include "common/rid.h"
+#include "storage/page/b_plus_tree_page.h"
 #include "storage/page/b_plus_tree_leaf_page.h"
 
 namespace bustub {
@@ -80,6 +82,19 @@ auto B_PLUS_TREE_LEAF_PAGE_TYPE::KeyAt(int index) const -> KeyType {
     throw std::out_of_range("Index out of bounds in Leaf Page");
   }
   return key_array_[index];
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto B_PLUS_TREE_LEAF_PAGE_TYPE::TomestoneSize() const -> size_t {
+  return num_tombstones_;
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+void B_PLUS_TREE_LEAF_PAGE_TYPE::PushTombstone(size_t key_indx) {
+  if (num_tombstones_ >= static_cast<size_t>(LEAF_PAGE_TOMB_CNT)) {
+    return;
+  }
+  tombstones_[num_tombstones_++] = key_indx;
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
