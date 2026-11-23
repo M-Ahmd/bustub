@@ -19,26 +19,58 @@
 
 namespace bustub {
 
-/**
- * @note you can change the destructor/constructor method here
- * set your own input parameters
- */
 FULL_INDEX_TEMPLATE_ARGUMENTS
 INDEXITERATOR_TYPE::IndexIterator() = default;
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+INDEXITERATOR_TYPE::IndexIterator(TracedBufferPoolManager *bpm, ReadPageGuard &&guard, page_id_t page_id, int index)
+    : bpm_(bpm), guard_(std::move(guard)), page_id_(page_id), index_(index) {
+  SkipTombstones();
+}
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 INDEXITERATOR_TYPE::~IndexIterator() = default;  // NOLINT
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::IsEnd() -> bool { UNIMPLEMENTED("TODO(P2): Add implementation."); }
-
-FULL_INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::operator*() -> std::pair<const KeyType &, const ValueType &> {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+auto INDEXITERATOR_TYPE::IsEnd() -> bool {
+  return page_id_ == INVALID_PAGE_ID;
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::operator++() -> INDEXITERATOR_TYPE & { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto INDEXITERATOR_TYPE::operator*() -> std::pair<const KeyType &, const ValueType &> {
+  const auto *leaf = guard_.As<LeafPage>();
+  return {leaf->KeyAt(index_), leaf->ValueAt(index_)};
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto INDEXITERATOR_TYPE::operator++() -> INDEXITERATOR_TYPE & {
+  if (IsEnd()) {
+    return *this;
+  }
+  index_++;
+  SkipTombstones();
+  return *this;
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+void INDEXITERATOR_TYPE::SkipTombstones() {
+  while (page_id_ != INVALID_PAGE_ID) {
+    const auto *leaf = guard_.As<LeafPage>();
+    while (index_ < leaf->GetSize() && leaf->IsTombstone(index_)) {
+      index_++;
+    }
+    if (index_ < leaf->GetSize()) {
+      return;
+    }
+    page_id_ = leaf->GetNextPageId();
+    index_ = 0;
+    if (page_id_ != INVALID_PAGE_ID) {
+      guard_ = bpm_->ReadPage(page_id_);
+    } else {
+      guard_.Drop();
+    }
+  }
+}
 
 template class IndexIterator<GenericKey<4>, RID, GenericComparator<4>>;
 
