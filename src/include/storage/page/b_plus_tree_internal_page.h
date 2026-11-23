@@ -66,6 +66,17 @@ class BPlusTreeInternalPage : public BPlusTreePage {
 
   void SetValueAt(int index, const ValueType &value);
 
+  void RemoveAt(int index) {
+    if (index < 0 || index >= GetSize()) {
+      return;
+    }
+    for (int i = index; i < GetSize() - 1; i++) {
+      key_array_[i] = key_array_[i + 1];
+      page_id_array_[i] = page_id_array_[i + 1];
+    }
+    ChangeSizeBy(-1);
+  }
+
   /**
    * @brief For test only, return a string representing all keys in
    * this internal page, formatted as "(key1,key2,key3,...)"

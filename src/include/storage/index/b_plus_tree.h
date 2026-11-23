@@ -132,6 +132,12 @@ class BPlusTree {
 
   void InsertInFatherThatExist(const KeyType &mid_key, page_id_t right, Context &ctx);
 
+  auto RemoveEntryFromLeaf(LeafPage *leaf_node, const KeyType &key) -> bool;
+
+  void HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ctx);
+
+  void HandleInternalUnderflow(WritePageGuard child_guard, Context &ctx);
+
   // member variable
   std::string index_name_;
   KeyComparator comparator_;

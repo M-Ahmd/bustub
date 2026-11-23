@@ -149,6 +149,14 @@ class BPlusTreeLeafPage : public BPlusTreePage {
     }
     num_tombstones_ = remaining_count;
   }
+
+  void CoalesceTombstones(BPlusTreeLeafPage *from_right, int left_start_size) {
+    if (num_tombstones_ == 0) {
+      for (size_t i = 0; i < from_right->num_tombstones_; ++i) {
+        tombstones_[num_tombstones_++] = from_right->tombstones_[i] + left_start_size;
+      }
+    }
+  }
   /**
    * @brief for test only return a string representing all keys in
    * this leaf page formatted as "(tombkey1, tombkey2, ...|key1,key2,key3,...)"
