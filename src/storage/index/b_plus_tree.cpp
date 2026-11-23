@@ -61,9 +61,57 @@ auto BPLUSTREE_TYPE::IsEmpty() const -> bool {
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::GetValue(const KeyType &key, std::vector<ValueType> *result) -> bool {
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
-  // Declaration of context instance. Using the Context is not necessary but advised.
+  // UNIMPLEMENTED("TODO(P2): Add implementation.");
+  //  Declaration of context instance. Using the Context is not necessary but advised.
   Context ctx;
+  page_id_t root_page_id = GetRootPageId();
+  if (root_page_id == INVALID_PAGE_ID) return false;
+  ReadPageGuard page_guard = bpm_->ReadPage(root_page_id);
+  auto current = page_guard.As<BPlusTreePage>();
+  while (!current->IsLeafPage()) {
+    auto *internal_node = page_guard.As<InternalPage>();
+
+    int left_idx = 1;
+    int right_idx = internal_node->GetSize();
+    while (left_idx < right_idx) {
+      int mid = left_idx + (right_idx - left_idx) / 2;
+      if (comparator_(internal_node->KeyAt(mid), key) <= 0) {
+        left_idx = mid + 1;
+      } else {
+        right_idx = mid;
+      }
+    }
+    page_id_t child_page_id = internal_node->ValueAt(left_idx - 1);
+
+    ctx.read_set_.push_back(std::move(page_guard));
+
+    page_guard = bpm_->ReadPage(child_page_id);
+    current = page_guard.As<BPlusTreePage>();
+  }
+  auto *leaf_node = page_guard.As<LeafPage>();
+  int size = leaf_node->GetSize();
+
+  int left_idx = 0;
+  int right_idx = size;
+  while (left_idx < right_idx) {
+    int mid = left_idx + (right_idx - left_idx) / 2;
+    if (comparator_(leaf_node->KeyAt(mid), key) < 0) {
+      left_idx = mid + 1;
+    } else {
+      right_idx = mid;
+    }
+  }
+  int insert_index = left_idx;
+
+  if (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) == 0) {
+    if (leaf_node->IsTombstone(insert_index)) {
+      return false;
+    }
+    result->push_back(leaf_node->ValueAt(insert_index));
+    return true;
+  }
+
+  return false;
 }
 
 /**
