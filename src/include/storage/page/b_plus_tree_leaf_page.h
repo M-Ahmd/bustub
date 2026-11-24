@@ -130,6 +130,10 @@ class BPlusTreeLeafPage : public BPlusTreePage {
     return false;
   }
 
+
+  auto KeyRefAt(int index) const -> const KeyType & { return key_array_[index]; }
+  auto ValueRefAt(int index) const -> const ValueType & { return rid_array_[index]; }
+
   void ShiftTombstones(int insert_index) {
     for (size_t i = 0; i < num_tombstones_; ++i) {
       if (tombstones_[i] >= static_cast<size_t>(insert_index)) {

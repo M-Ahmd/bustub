@@ -14,13 +14,13 @@
 #include <exception>
 #include "buffer/traced_buffer_pool_manager.h"
 #include "common/config.h"
+#include "common/rid.h"
 #include "storage/index/b_plus_tree_debug.h"
+#include "storage/index/generic_key.h"
 #include "storage/page/b_plus_tree_internal_page.h"
 #include "storage/page/b_plus_tree_leaf_page.h"
 #include "storage/page/b_plus_tree_page.h"
 #include "storage/page/page_guard.h"
-#include "common/rid.h"
-#include "storage/index/generic_key.h"
 
 namespace bustub {
 
@@ -72,10 +72,16 @@ FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::GetValue(const KeyType &key, std::vector<ValueType> *result) -> bool {
   // UNIMPLEMENTED("TODO(P2): Add implementation.");
   //  Declaration of context instance. Using the Context is not necessary but advised.
-  Context ctx;
-  page_id_t root_page_id = GetRootPageId();
+
+  // page_id_t root_page_id = GetRootPageId();
+  ReadPageGuard root_head_guard = bpm_->ReadPage(header_page_id_);
+  auto header_page = root_head_guard.As<BPlusTreeHeaderPage>();
+  auto root_page_id = header_page->root_page_id_;
+
   if (root_page_id == INVALID_PAGE_ID) return false;
   ReadPageGuard page_guard = bpm_->ReadPage(root_page_id);
+  root_head_guard.Drop();
+
   auto current = page_guard.As<BPlusTreePage>();
   while (!current->IsLeafPage()) {
     auto *internal_node = page_guard.As<InternalPage>();
@@ -92,7 +98,7 @@ auto BPLUSTREE_TYPE::GetValue(const KeyType &key, std::vector<ValueType> *result
     }
     page_id_t child_page_id = internal_node->ValueAt(left_idx - 1);
 
-    ctx.read_set_.push_back(std::move(page_guard));
+    // ctx.read_set_.push_back(std::move(page_guard));we don't need the context here task4
 
     page_guard = bpm_->ReadPage(child_page_id);
     current = page_guard.As<BPlusTreePage>();
@@ -226,6 +232,85 @@ void BPLUSTREE_TYPE::InsertInFatherThatExist(const KeyType &mid_key, page_id_t r
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool {
+  // =========================================================================
+  // PASS 1: Optimistic Latch Crabbing (Read latches down, Write latch on leaf)
+  // =========================================================================
+  {
+    ReadPageGuard parent_guard = bpm_->ReadPage(header_page_id_);
+    page_id_t child_id = parent_guard.As<BPlusTreeHeaderPage>()->root_page_id_;
+
+    if (child_id != INVALID_PAGE_ID) {
+      WritePageGuard leaf_guard;
+
+      while (true) {
+        ReadPageGuard child_guard = bpm_->ReadPage(child_id);
+        const auto *child_page = child_guard.As<BPlusTreePage>();
+
+        if (!child_page->IsLeafPage()) {
+          const auto *internal_node = child_guard.As<InternalPage>();
+          int left_idx = 1;
+          int right_idx = internal_node->GetSize();
+          while (left_idx < right_idx) {
+            int mid = left_idx + (right_idx - left_idx) / 2;
+            if (comparator_(internal_node->KeyAt(mid), key) <= 0) {
+              left_idx = mid + 1;
+            } else {
+              right_idx = mid;
+            }
+          }
+          child_id = internal_node->ValueAt(left_idx - 1);
+          parent_guard = std::move(child_guard);  
+        } else {
+          child_guard.Drop();
+          leaf_guard = bpm_->WritePage(child_id);
+          parent_guard.Drop();
+          break;
+        }
+      }
+
+      const auto *leaf_read = leaf_guard.As<LeafPage>();
+      int size = leaf_read->GetSize();
+
+      int left_idx = 0;
+      int right_idx = size;
+      while (left_idx < right_idx) {
+        int mid = left_idx + (right_idx - left_idx) / 2;
+        if (comparator_(leaf_read->KeyAt(mid), key) < 0) {
+          left_idx = mid + 1;
+        } else {
+          right_idx = mid;
+        }
+      }
+      int insert_index = left_idx;
+
+      if (insert_index < size && comparator_(leaf_read->KeyAt(insert_index), key) == 0) {
+        if (leaf_read->IsTombstone(insert_index)) {
+          auto *leaf_node = leaf_guard.AsMut<LeafPage>();
+          leaf_node->RemoveTombstone(insert_index);
+          leaf_node->SetValueAt(insert_index, value);
+          return true;
+        }
+        return false;
+      }
+
+      if (size + 1 < leaf_read->GetMaxSize()) {
+        auto *leaf_node = leaf_guard.AsMut<LeafPage>();
+        for (int i = size; i > insert_index; --i) {
+          leaf_node->SetKeyAt(i, leaf_node->KeyAt(i - 1));
+          leaf_node->SetValueAt(i, leaf_node->ValueAt(i - 1));
+        }
+        leaf_node->ShiftTombstones(insert_index);
+        leaf_node->SetKeyAt(insert_index, key);
+        leaf_node->SetValueAt(insert_index, value);
+        leaf_node->SetSize(size + 1);
+        return true;
+      }
+    }
+  }
+
+  // =========================================================================
+  // PASS 2: Pessimistic Latch Crabbing (Empty tree OR Leaf needs Split)
+  // =========================================================================
   Context ctx;
   ctx.header_page_ = bpm_->WritePage(header_page_id_);
   auto *header_node = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
@@ -247,10 +332,17 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   }
 
   WritePageGuard current_guard = bpm_->WritePage(ctx.root_page_id_);
-  auto *current_page = current_guard.AsMut<BPlusTreePage>();
+  auto *current_page = current_guard.As<BPlusTreePage>();
 
   while (!current_page->IsLeafPage()) {
-    auto *internal_node = current_guard.AsMut<InternalPage>();
+    const auto *internal_node = current_guard.As<InternalPage>();
+
+    if (internal_node->GetSize() < internal_node->GetMaxSize()) {
+      ctx.write_set_.clear();
+      if (ctx.header_page_.has_value()) {
+        ctx.header_page_.reset();
+      }
+    }
 
     int left_idx = 1;
     int right_idx = internal_node->GetSize();
@@ -265,9 +357,8 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
     page_id_t child_page_id = internal_node->ValueAt(left_idx - 1);
 
     ctx.write_set_.push_back(std::move(current_guard));
-
     current_guard = bpm_->WritePage(child_page_id);
-    current_page = current_guard.AsMut<BPlusTreePage>();
+    current_page = current_guard.As<BPlusTreePage>();
   }
 
   auto *leaf_node = current_guard.AsMut<LeafPage>();
@@ -285,7 +376,6 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   }
   int insert_index = left_idx;
 
-  // we need to make sure that he is not in the tomestone
   if (insert_index < size && comparator_(leaf_node->KeyAt(insert_index), key) == 0) {
     if (leaf_node->IsTombstone(insert_index)) {
       leaf_node->RemoveTombstone(insert_index);
@@ -295,20 +385,30 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
     return false;
   }
 
-  // shift the tomestone
+  if (size + 1 < leaf_node->GetMaxSize()) {
+    ctx.write_set_.clear();
+    if (ctx.header_page_.has_value()) {
+      ctx.header_page_.reset();
+    }
+    for (int i = size; i > insert_index; --i) {
+      leaf_node->SetKeyAt(i, leaf_node->KeyAt(i - 1));
+      leaf_node->SetValueAt(i, leaf_node->ValueAt(i - 1));
+    }
+    leaf_node->ShiftTombstones(insert_index);
+    leaf_node->SetKeyAt(insert_index, key);
+    leaf_node->SetValueAt(insert_index, value);
+    leaf_node->SetSize(size + 1);
+    return true;
+  }
+
   for (int i = size; i > insert_index; --i) {
     leaf_node->SetKeyAt(i, leaf_node->KeyAt(i - 1));
     leaf_node->SetValueAt(i, leaf_node->ValueAt(i - 1));
   }
   leaf_node->ShiftTombstones(insert_index);
-
   leaf_node->SetKeyAt(insert_index, key);
   leaf_node->SetValueAt(insert_index, value);
   leaf_node->SetSize(size + 1);
-
-  if (leaf_node->GetSize() < leaf_node->GetMaxSize()) {
-    return true;
-  }
 
   auto new_leaf_page_id = bpm_->NewPage();
   auto new_leaf_page_guard = bpm_->WritePage(new_leaf_page_id);
@@ -318,7 +418,6 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   int mid_index = leaf_node->GetMinSize();
   int j = 0;
 
-  // copy the tomestone too
   for (int i = mid_index; i < leaf_node->GetMaxSize(); i++) {
     new_leaf_page->SetKeyAt(j, leaf_node->KeyAt(i));
     new_leaf_page->SetValueAt(j, leaf_node->ValueAt(i));
@@ -344,7 +443,6 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
 
   return true;
 }
-
 /*****************************************************************************
  * REMOVE
  *****************************************************************************/
@@ -396,7 +494,6 @@ auto BPLUSTREE_TYPE::RemoveEntryFromLeaf(LeafPage *leaf_node, const KeyType &key
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 void BPLUSTREE_TYPE::HandleInternalUnderflow(WritePageGuard child_guard, Context &ctx) {
-  auto *header_node = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
 
   while (child_guard.GetPageId() != ctx.root_page_id_) {
     auto *child_internal = child_guard.AsMut<InternalPage>();
@@ -508,6 +605,7 @@ void BPLUSTREE_TYPE::HandleInternalUnderflow(WritePageGuard child_guard, Context
   // 5. Shrink root if it has only 1 child pointer left
   auto *root_internal = child_guard.AsMut<InternalPage>();
   if (root_internal->GetSize() == 1) {
+  auto *header_node = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
     header_node->root_page_id_ = root_internal->ValueAt(0);
     child_guard.Drop();
     bpm_->DeletePage(ctx.root_page_id_);
@@ -537,7 +635,8 @@ void BPLUSTREE_TYPE::HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ct
   if (left_sibling_id != INVALID_PAGE_ID) {
     WritePageGuard left = bpm_->WritePage(left_sibling_id);
     LeafPage *left_leaf_node = left.AsMut<LeafPage>();
-    if (left_leaf_node->GetSize() > left_leaf_node->GetMinSize()) {
+    while (leaf_node->GetSize() < leaf_node->GetMinSize() &&
+           left_leaf_node->GetSize() > left_leaf_node->GetMinSize()) {
       int last_idx = left_leaf_node->GetSize() - 1;
       KeyType max_key = left_leaf_node->KeyAt(last_idx);
       ValueType max_value = left_leaf_node->ValueAt(last_idx);
@@ -551,12 +650,23 @@ void BPLUSTREE_TYPE::HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ct
       leaf_node->SetKeyAt(0, max_key);
       leaf_node->SetValueAt(0, max_value);
       leaf_node->ChangeSizeBy(1);
+
       if (was_tombstone) {
-        leaf_node->PushTombstone(0);
+        if (LEAF_PAGE_TOMB_CNT == 0) {
+          leaf_node->RemoveAt(0);
+        } else if (static_cast<size_t>(LEAF_PAGE_TOMB_CNT) <= leaf_node->TomestoneSize()) {
+          size_t oldest_idx = leaf_node->PopFrontTombstone();
+          leaf_node->RemoveAt(static_cast<int>(oldest_idx));
+          leaf_node->PushTombstone(0);
+        } else {
+          leaf_node->PushTombstone(0);
+        }
       }
 
       left_leaf_node->RemoveAt(last_idx);
       parent_page->SetKeyAt(my_idx, leaf_node->KeyAt(0));
+    }
+    if (leaf_node->GetSize() >= leaf_node->GetMinSize()) {
       return;
     }
   }
@@ -565,7 +675,8 @@ void BPLUSTREE_TYPE::HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ct
   if (right_sibling_id != INVALID_PAGE_ID) {
     WritePageGuard right = bpm_->WritePage(right_sibling_id);
     LeafPage *right_leaf_node = right.AsMut<LeafPage>();
-    if (right_leaf_node->GetSize() > right_leaf_node->GetMinSize()) {
+    while (leaf_node->GetSize() < leaf_node->GetMinSize() &&
+           right_leaf_node->GetSize() > right_leaf_node->GetMinSize()) {
       KeyType min_key = right_leaf_node->KeyAt(0);
       ValueType min_value = right_leaf_node->ValueAt(0);
       bool was_tombstone = right_leaf_node->IsTombstone(0);
@@ -574,12 +685,26 @@ void BPLUSTREE_TYPE::HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ct
       leaf_node->SetKeyAt(my_last, min_key);
       leaf_node->SetValueAt(my_last, min_value);
       leaf_node->ChangeSizeBy(1);
+
       if (was_tombstone) {
-        leaf_node->PushTombstone(static_cast<size_t>(my_last));
+        if (LEAF_PAGE_TOMB_CNT == 0) {
+          leaf_node->RemoveAt(my_last);
+        } else if (static_cast<size_t>(LEAF_PAGE_TOMB_CNT) <= leaf_node->TomestoneSize()) {
+          size_t oldest_idx = leaf_node->PopFrontTombstone();
+          leaf_node->RemoveAt(static_cast<int>(oldest_idx));
+          if (static_cast<size_t>(my_last) > oldest_idx) {
+            my_last--;
+          }
+          leaf_node->PushTombstone(static_cast<size_t>(my_last));
+        } else {
+          leaf_node->PushTombstone(static_cast<size_t>(my_last));
+        }
       }
 
       right_leaf_node->RemoveAt(0);
       parent_page->SetKeyAt(my_idx + 1, right_leaf_node->KeyAt(0));
+    }
+    if (leaf_node->GetSize() >= leaf_node->GetMinSize()) {
       return;
     }
   }
@@ -629,17 +754,98 @@ void BPLUSTREE_TYPE::HandleLeafUnderflow(WritePageGuard &leaf_guard, Context &ct
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 void BPLUSTREE_TYPE::Remove(const KeyType &key) {
-  // Declaration of context instance.
+  // =========================================================================
+  // PASS 1: Optimistic Latch Crabbing (Read latches down, Write latch on leaf)
+  // =========================================================================
+  {
+    ReadPageGuard parent_guard = bpm_->ReadPage(header_page_id_);
+    page_id_t child_id = parent_guard.As<BPlusTreeHeaderPage>()->root_page_id_;
+
+    if (child_id == INVALID_PAGE_ID) {
+      return;
+    }
+
+    WritePageGuard leaf_guard;
+    while (true) {
+      ReadPageGuard child_guard = bpm_->ReadPage(child_id);
+      const auto *child_page = child_guard.As<BPlusTreePage>();
+
+      if (!child_page->IsLeafPage()) {
+        const auto *internal_node = child_guard.As<InternalPage>();
+        int left_idx = 1;
+        int right_idx = internal_node->GetSize();
+        while (left_idx < right_idx) {
+          int mid = left_idx + (right_idx - left_idx) / 2;
+          if (comparator_(internal_node->KeyAt(mid), key) <= 0) {
+            left_idx = mid + 1;
+          } else {
+            right_idx = mid;
+          }
+        }
+        child_id = internal_node->ValueAt(left_idx - 1);
+        parent_guard = std::move(child_guard);
+      } else {
+        child_guard.Drop();
+        leaf_guard = bpm_->WritePage(child_id);
+        parent_guard.Drop();
+        break;
+      }
+    }
+
+    const auto *leaf_read = leaf_guard.As<LeafPage>();
+    int size = leaf_read->GetSize();
+
+    int left_idx = 0;
+    int right_idx = size;
+    while (left_idx < right_idx) {
+      int mid = left_idx + (right_idx - left_idx) / 2;
+      if (comparator_(leaf_read->KeyAt(mid), key) < 0) {
+        left_idx = mid + 1;
+      } else {
+        right_idx = mid;
+      }
+    }
+    int key_idx = left_idx;
+
+    if (key_idx >= size || comparator_(leaf_read->KeyAt(key_idx), key) != 0 || leaf_read->IsTombstone(key_idx)) {
+      return;
+    }
+
+    bool can_use_tombstone = static_cast<size_t>(LEAF_PAGE_TOMB_CNT) > leaf_read->TomestoneSize();
+    bool safe_physical_delete = (size - 1 >= leaf_read->GetMinSize()) && (size > 1);
+
+    if (can_use_tombstone || safe_physical_delete) {
+      RemoveEntryFromLeaf(leaf_guard.AsMut<LeafPage>(), key);
+      return;
+    }
+  }
+
+  // =========================================================================
+  // PASS 2: Pessimistic Latch Crabbing (Underflow or Root becomes empty)
+  // =========================================================================
   Context ctx;
   ctx.header_page_ = bpm_->WritePage(header_page_id_);
   auto *header_node = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
   ctx.root_page_id_ = header_node->root_page_id_;
-  if (ctx.root_page_id_ == INVALID_PAGE_ID) return;
-  // search until you find key that you want to delete
+  if (ctx.root_page_id_ == INVALID_PAGE_ID) {
+    return;
+  }
+
   WritePageGuard current_node = bpm_->WritePage(ctx.root_page_id_);
-  auto *current = current_node.AsMut<BPlusTreePage>();
+  auto *current = current_node.As<BPlusTreePage>();
   while (!current->IsLeafPage()) {
-    auto *internal_node = current_node.AsMut<InternalPage>();
+    const auto *internal_node = current_node.As<InternalPage>();
+
+    bool is_safe = (current_node.GetPageId() == ctx.root_page_id_)
+                       ? (internal_node->GetSize() > 2)
+                       : (internal_node->GetSize() > internal_node->GetMinSize());
+    if (is_safe) {
+      ctx.write_set_.clear();
+      if (ctx.header_page_.has_value()) {
+        ctx.header_page_.reset();
+      }
+    }
+
     int left_idx = 1;
     int right_idx = internal_node->GetSize();
     while (left_idx < right_idx) {
@@ -654,9 +860,19 @@ void BPLUSTREE_TYPE::Remove(const KeyType &key) {
     ctx.write_set_.push_back(std::move(current_node));
 
     current_node = bpm_->WritePage(child_page_id);
-    current = current_node.AsMut<BPlusTreePage>();
+    current = current_node.As<BPlusTreePage>();
   }
+
   LeafPage *leaf_node = current_node.AsMut<LeafPage>();
+
+  if (current_node.GetPageId() != ctx.root_page_id_ &&
+      (static_cast<size_t>(LEAF_PAGE_TOMB_CNT) > leaf_node->TomestoneSize() ||
+       leaf_node->GetSize() - 1 >= leaf_node->GetMinSize())) {
+    ctx.write_set_.clear();
+    if (ctx.header_page_.has_value()) {
+      ctx.header_page_.reset();
+    }
+  }
 
   // 1. Remove entry from leaf (Tombstone or Physical)
   if (!RemoveEntryFromLeaf(leaf_node, key)) {

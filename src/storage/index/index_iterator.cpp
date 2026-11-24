@@ -39,7 +39,7 @@ auto INDEXITERATOR_TYPE::IsEnd() -> bool {
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto INDEXITERATOR_TYPE::operator*() -> std::pair<const KeyType &, const ValueType &> {
   const auto *leaf = guard_.As<LeafPage>();
-  return {leaf->KeyAt(index_), leaf->ValueAt(index_)};
+  return {leaf->KeyRefAt(index_), leaf->ValueRefAt(index_)};
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
