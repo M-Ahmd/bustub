@@ -25,12 +25,13 @@ namespace bustub {
  */
 InsertExecutor::InsertExecutor(ExecutorContext *exec_ctx, const InsertPlanNode *plan,
                                std::unique_ptr<AbstractExecutor> &&child_executor)
-    : AbstractExecutor(exec_ctx) {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
-}
+    : AbstractExecutor(exec_ctx), plan_(plan), child_(std::move(child_executor)) {}
 
 /** Initialize the insert */
-void InsertExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."); }
+void InsertExecutor::Init() {
+  child_.get()->Init();
+  is_inserted_ = false;
+}
 
 /**
  * Yield the number of rows inserted into the table.
@@ -44,7 +45,34 @@ void InsertExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."); }
  */
 auto InsertExecutor::Next(std::vector<bustub::Tuple> *tuple_batch, std::vector<bustub::RID> *rid_batch,
                           size_t batch_size) -> bool {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
+  if(is_inserted_){
+    return false;
+  }
+  auto table_info = exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
+  auto indexes = exec_ctx_->GetCatalog()->GetTableIndexes(table_info->name_);
+  int32_t count = 0;
+  std::vector<RID> tuble_rid;
+  std::vector<Tuple> child_tuples;
+  while(child_->Next(&child_tuples, &tuble_rid, batch_size)){
+    for(auto &tuple : child_tuples){
+      auto rid = table_info->table_->InsertTuple(TupleMeta{0, false}, tuple);
+      if(rid.has_value()){
+        for(auto &index : indexes){
+          auto key = tuple.KeyFromTuple(table_info->schema_, index->key_schema_, index->index_->GetKeyAttrs());
+          index->index_->InsertEntry(key, rid.value(), exec_ctx_->GetTransaction());
+        }
+      }
+      count++;
+    }
+    child_tuples.clear();
+    tuble_rid.clear();
+  }
+  rid_batch->clear();
+  tuple_batch->clear();
+  std::vector<Value> values{Value(TypeId::INTEGER, count)};
+  tuple_batch->emplace_back(values, &GetOutputSchema());
+  is_inserted_ = true;
+  return true;
 }
 
 }  // namespace bustub
