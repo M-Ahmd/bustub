@@ -32,7 +32,7 @@ UpdateExecutor::UpdateExecutor(ExecutorContext *exec_ctx, const UpdatePlanNode *
 /** Initialize the update */
 void UpdateExecutor::Init() { 
   child_executor_->Init();
-  table_info_ = exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
+  table_info_ = exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid()).get();
   is_updated_ = false;
 }
 
@@ -48,7 +48,53 @@ void UpdateExecutor::Init() {
  */
 auto UpdateExecutor::Next(std::vector<bustub::Tuple> *tuple_batch, std::vector<bustub::RID> *rid_batch,
                           size_t batch_size) -> bool {
-  
+  if(is_updated_){
+    return false;
+  }
+  std::vector<std::pair<bustub::Tuple, bustub::RID>> memo;
+
+  //table heap
+  auto table_info = exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
+  auto table_indexes = exec_ctx_->GetCatalog()->GetTableIndexes(table_info->name_);
+  std::vector<bustub::Tuple> tuples;
+  std::vector<bustub::RID> rids;
+
+  while(child_executor_->Next(&tuples, &rids, batch_size)){
+    for(size_t i = 0; i < tuples.size(); i++){
+      auto &tuple = tuples[i];
+      auto &rid = rids[i];
+      memo.push_back({tuple, rid});
+    }
+    
+    tuples.clear();
+    rids.clear();
+  }
+  int32_t count{0};
+
+  for(auto &[old_tuple, old_rid] : memo){
+    std::vector<Value> values;
+
+    for(auto &exptr : plan_->target_expressions_)
+    {
+      values.push_back(exptr->Evaluate(&old_tuple, table_info->schema_));
+    }
+    Tuple new_tuple{values, &table_info->schema_};
+    table_info->table_->UpdateTupleMeta(TupleMeta{0, true}, old_rid);
+    auto rid = table_info->table_->InsertTuple(TupleMeta{0, false}, new_tuple);
+    if(rid.has_value()){
+      count++;
+      for(auto &index : table_indexes){
+        index->index_->DeleteEntry(old_tuple.KeyFromTuple(table_info->schema_, index->key_schema_, index->index_->GetKeyAttrs()), old_rid, exec_ctx_->GetTransaction());
+        index->index_->InsertEntry(new_tuple.KeyFromTuple(table_info->schema_, index->key_schema_, index->index_->GetKeyAttrs()), rid.value(), exec_ctx_->GetTransaction());
+      }
+    }
+  }
+  tuple_batch->clear();
+  rid_batch->clear();
+  std::vector<Value> values{Value(TypeId::INTEGER, count)};
+  tuple_batch->emplace_back(values, &GetOutputSchema());
+  is_updated_ = true;
+  return true;
 }
 
 }  // namespace bustub
