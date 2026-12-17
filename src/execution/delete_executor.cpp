@@ -25,12 +25,13 @@ namespace bustub {
  */
 DeleteExecutor::DeleteExecutor(ExecutorContext *exec_ctx, const DeletePlanNode *plan,
                                std::unique_ptr<AbstractExecutor> &&child_executor)
-    : AbstractExecutor(exec_ctx) {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
-}
+    : AbstractExecutor(exec_ctx), plan_(plan), child_executor_(std::move(child_executor)), is_deleted_(false) {}
 
 /** Initialize the delete */
-void DeleteExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."); }
+void DeleteExecutor::Init() { 
+  child_executor_->Init();
+  is_deleted_ = false;
+}
 
 /**
  * Yield the number of rows deleted from the table.
@@ -44,7 +45,37 @@ void DeleteExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."); }
  */
 auto DeleteExecutor::Next(std::vector<bustub::Tuple> *tuple_batch, std::vector<bustub::RID> *rid_batch,
                           size_t batch_size) -> bool {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
+
+  if(is_deleted_)return false;
+  auto table_info = exec_ctx_->GetCatalog()->GetTable(plan_->GetTableOid());
+  auto table_indexes = exec_ctx_->GetCatalog()->GetTableIndexes(table_info->name_);
+  
+  std::vector<Tuple> tuples;
+  std::vector<RID> rids;
+
+  int32_t count = 0;
+  while(child_executor_->Next(&tuples, &rids, batch_size)){
+    for(size_t i = 0; i < tuples.size(); i++){
+      auto &tuple = tuples[i];
+      auto &rid = rids[i];
+      //remove them from tables
+      table_info->table_->UpdateTupleMeta(TupleMeta{0, true}, rid);
+      //remove them from indexes
+      count++;
+      for(auto &index : table_indexes){
+        index->index_->DeleteEntry(tuple.KeyFromTuple(table_info->schema_, index->key_schema_, index->index_->GetKeyAttrs()), rid, exec_ctx_->GetTransaction());
+      }
+    }
+    tuples.clear();
+    rids.clear();
+  }
+  tuple_batch->clear();
+  rid_batch->clear();
+  std::vector<Value> values{Value(TypeId::INTEGER, count)};
+  tuple_batch->emplace_back(values, &GetOutputSchema());
+  is_deleted_ = true;
+
+  return true;
 }
 
 }  // namespace bustub
