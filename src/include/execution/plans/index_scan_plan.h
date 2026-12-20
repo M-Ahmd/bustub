@@ -32,10 +32,11 @@ class IndexScanPlanNode : public AbstractPlanNode {
    * @param output The output format of this scan plan node
    * @param table_oid The identifier of table to be scanned
    * @param filter_predicate The predicate pushed down to index scan.
-   * @param pred_key The key for point lookup
+   * @param pred_keys The keys for point lookups; each key contains one expression per index column
    */
   IndexScanPlanNode(SchemaRef output, table_oid_t table_oid, index_oid_t index_oid,
-                    AbstractExpressionRef filter_predicate = nullptr, std::vector<AbstractExpressionRef> pred_keys = {})
+                    AbstractExpressionRef filter_predicate = nullptr,
+                    std::vector<std::vector<AbstractExpressionRef>> pred_keys = {})
       : AbstractPlanNode(std::move(output), {}),
         table_oid_(table_oid),
         index_oid_(index_oid),
@@ -62,10 +63,10 @@ class IndexScanPlanNode : public AbstractPlanNode {
   AbstractExpressionRef filter_predicate_;
 
   /**
-   * The constant value keys to lookup.
-   * For example when dealing "WHERE v = 1" we could store the constant value 1 here
+   * The constant value keys to look up. Each inner vector is one index key, and the outer vector
+   * contains alternative keys (for example, the values in an equality predicate with OR branches).
    */
-  std::vector<AbstractExpressionRef> pred_keys_;
+  std::vector<std::vector<AbstractExpressionRef>> pred_keys_;
 
   // Add anything you want here for index lookup
 
