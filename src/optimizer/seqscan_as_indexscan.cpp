@@ -169,10 +169,11 @@ auto Optimizer::OptimizeSeqScanAsIndexScan(const bustub::AbstractPlanNodeRef &pl
         ++cur;
       }
 
-      if (cur == 0 || cur != eq_map.size() || (i > 0 && cur != prefix_len)) {
+      if (cur == 0 || (i > 0 && cur != prefix_len)) {
         valid = false;
         break;
       }
+      
       prefix_len = cur;
     }
 
