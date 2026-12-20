@@ -73,8 +73,8 @@ auto TryFullScan(Index *index, std::vector<RID> *rids) -> bool {
 
 template <size_t KeySize>
 auto TryPrefixScan(Index *index, const TableInfo *table_info, const IndexInfo *index_info,
-                   const std::vector<Value> &prefix_vals, std::unordered_set<int64_t> *seen,
-                   std::vector<RID> *rids) -> bool {
+                   const std::vector<Value> &prefix_vals, std::unordered_set<int64_t> *seen, std::vector<RID> *rids)
+    -> bool {
   using KeyType = GenericKey<KeySize>;
   using CompType = GenericComparator<KeySize>;
   auto *tree = dynamic_cast<BPlusTreeIndex<KeyType, RID, CompType> *>(index);
@@ -151,11 +151,10 @@ void IndexScanExecutor::Init() {
   cursor_ = 0;
 
   if (plan_->pred_keys_.empty()) {
-    const bool ok = TryFullScan<4>(index_info_->index_.get(), &rids_) ||
-                    TryFullScan<8>(index_info_->index_.get(), &rids_) ||
-                    TryFullScan<16>(index_info_->index_.get(), &rids_) ||
-                    TryFullScan<32>(index_info_->index_.get(), &rids_) ||
-                    TryFullScan<64>(index_info_->index_.get(), &rids_);
+    const bool ok =
+        TryFullScan<4>(index_info_->index_.get(), &rids_) || TryFullScan<8>(index_info_->index_.get(), &rids_) ||
+        TryFullScan<16>(index_info_->index_.get(), &rids_) || TryFullScan<32>(index_info_->index_.get(), &rids_) ||
+        TryFullScan<64>(index_info_->index_.get(), &rids_);
     if (!ok) {
       throw NotImplementedException("Unsupported B+Tree index key size for full scan");
     }
@@ -200,17 +199,16 @@ void IndexScanExecutor::Init() {
         }
       }
     } else if (values.size() < key_attrs.size()) {
-      const bool ok =
-          TryPrefixScan<4>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
-                           need_dedup ? &seen : nullptr, &rids_) ||
-          TryPrefixScan<8>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
-                           need_dedup ? &seen : nullptr, &rids_) ||
-          TryPrefixScan<16>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
-                            need_dedup ? &seen : nullptr, &rids_) ||
-          TryPrefixScan<32>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
-                            need_dedup ? &seen : nullptr, &rids_) ||
-          TryPrefixScan<64>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
-                            need_dedup ? &seen : nullptr, &rids_);
+      const bool ok = TryPrefixScan<4>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
+                                       need_dedup ? &seen : nullptr, &rids_) ||
+                      TryPrefixScan<8>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
+                                       need_dedup ? &seen : nullptr, &rids_) ||
+                      TryPrefixScan<16>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
+                                        need_dedup ? &seen : nullptr, &rids_) ||
+                      TryPrefixScan<32>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
+                                        need_dedup ? &seen : nullptr, &rids_) ||
+                      TryPrefixScan<64>(index_info_->index_.get(), table_info_.get(), index_info_.get(), values,
+                                        need_dedup ? &seen : nullptr, &rids_);
       if (!ok) {
         throw NotImplementedException("Unsupported B+Tree index key size for prefix scan");
       }
