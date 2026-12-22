@@ -101,6 +101,7 @@ auto NestedLoopJoinExecutor::Next(std::vector<bustub::Tuple> *tuple_batch, std::
       left_idx_ = 0;
       right_idx_ = 0;
       left_matched_ = false;
+      right_executor_->Init();
       if (left_batch_.empty()) {
         continue;
       }
