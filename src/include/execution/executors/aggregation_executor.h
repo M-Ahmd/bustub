@@ -32,6 +32,28 @@ namespace bustub {
  */
 class SimpleAggregationHashTable {
  public:
+  struct AggregateKeyEqual {
+    auto operator()(const AggregateKey &lhs, const AggregateKey &rhs) const -> bool {
+      if (lhs.group_bys_.size() != rhs.group_bys_.size()) {
+        return false;
+      }
+      for (uint32_t i = 0; i < lhs.group_bys_.size(); i++) {
+        if (lhs.group_bys_[i].IsNull() && rhs.group_bys_[i].IsNull()) {
+          continue;
+        }
+        if (lhs.group_bys_[i].IsNull() || rhs.group_bys_[i].IsNull()) {
+          return false;
+        }
+        if (lhs.group_bys_[i].CompareEquals(rhs.group_bys_[i]) != CmpBool::CmpTrue) {
+          return false;
+        }
+      }
+      return true;
+    }
+  };
+
+  using HashTableMap = std::unordered_map<AggregateKey, AggregateValue, std::hash<AggregateKey>, AggregateKeyEqual>;
+
   /**
    * Construct a new SimpleAggregationHashTable instance.
    * @param agg_exprs the aggregation expressions
@@ -69,17 +91,37 @@ class SimpleAggregationHashTable {
    */
   void CombineAggregateValues(AggregateValue *result, const AggregateValue &input) {
     for (uint32_t i = 0; i < agg_exprs_.size(); i++) {
+      auto &res = result->aggregates_[i];
+      const auto &in = input.aggregates_[i];
+
       switch (agg_types_[i]) {
         case AggregationType::CountStarAggregate:
+          // بتعد كل الصفوف حتى لو القيمة NULL
+          res = res.Add(ValueFactory::GetIntegerValue(1));
+          break;
         case AggregationType::CountAggregate:
+          // بتعد القيم غير الـ NULL بس
+          if (!in.IsNull()) {
+            res = res.IsNull() ? ValueFactory::GetIntegerValue(1) : res.Add(ValueFactory::GetIntegerValue(1));
+          }
+          break;
         case AggregationType::SumAggregate:
+          if (!in.IsNull()) {
+            res = res.IsNull() ? in : res.Add(in);
+          }
+          break;
         case AggregationType::MinAggregate:
+          if (!in.IsNull()) {
+            res = res.IsNull() ? in : res.Min(in);
+          }
+          break;
         case AggregationType::MaxAggregate:
+          if (!in.IsNull()) {
+            res = res.IsNull() ? in : res.Max(in);
+          }
           break;
       }
     }
-
-    UNIMPLEMENTED("TODO(P3): Add implementation.");
   }
 
   /**
@@ -88,10 +130,11 @@ class SimpleAggregationHashTable {
    * @param agg_val the value to be inserted
    */
   void InsertCombine(const AggregateKey &agg_key, const AggregateValue &agg_val) {
-    if (ht_.count(agg_key) == 0) {
-      ht_.insert({agg_key, GenerateInitialAggregateValue()});
+    auto it = ht_.find(agg_key);
+    if (it == ht_.end()) {
+      it = ht_.emplace(agg_key, GenerateInitialAggregateValue()).first;
     }
-    CombineAggregateValues(&ht_[agg_key], agg_val);
+    CombineAggregateValues(&it->second, agg_val);
   }
 
   /**
@@ -103,7 +146,7 @@ class SimpleAggregationHashTable {
   class Iterator {
    public:
     /** Creates an iterator for the aggregate map. */
-    explicit Iterator(std::unordered_map<AggregateKey, AggregateValue>::const_iterator iter) : iter_{iter} {}
+    explicit Iterator(HashTableMap::const_iterator iter) : iter_{iter} {}
 
     /** @return The key of the iterator */
     auto Key() -> const AggregateKey & { return iter_->first; }
@@ -125,7 +168,7 @@ class SimpleAggregationHashTable {
 
    private:
     /** Aggregates map */
-    std::unordered_map<AggregateKey, AggregateValue>::const_iterator iter_;
+    HashTableMap::const_iterator iter_;
   };
 
   /** @return Iterator to the start of the hash table */
@@ -136,7 +179,7 @@ class SimpleAggregationHashTable {
 
  private:
   /** The hash table is just a map from aggregate keys to aggregate values */
-  std::unordered_map<AggregateKey, AggregateValue> ht_{};
+  HashTableMap ht_{};
   /** The aggregate expressions that we have */
   const std::vector<AbstractExpressionRef> &agg_exprs_;
   /** The types of aggregations that we have */
@@ -189,9 +232,11 @@ class AggregationExecutor : public AbstractExecutor {
   std::unique_ptr<AbstractExecutor> child_executor_;
 
   /** Simple aggregation hash table */
-  // TODO(Student): Uncomment SimpleAggregationHashTable aht_;
+  SimpleAggregationHashTable aht_;
 
   /** Simple aggregation hash table iterator */
-  // TODO(Student): Uncomment SimpleAggregationHashTable::Iterator aht_iterator_;
+  SimpleAggregationHashTable::Iterator aht_iterator_;
+
+  bool has_tuple_{false};
 };
 }  // namespace bustub

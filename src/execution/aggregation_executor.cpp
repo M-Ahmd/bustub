@@ -25,12 +25,31 @@ namespace bustub {
  */
 AggregationExecutor::AggregationExecutor(ExecutorContext *exec_ctx, const AggregationPlanNode *plan,
                                          std::unique_ptr<AbstractExecutor> &&child_executor)
-    : AbstractExecutor(exec_ctx) {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
-}
+    : AbstractExecutor(exec_ctx),
+      plan_(plan),
+      child_executor_(std::move(child_executor)),
+      aht_(plan_->GetAggregates(), plan_->GetAggregateTypes()),
+      aht_iterator_(aht_.Begin()) {}
 
 /** Initialize the aggregation */
-void AggregationExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."); }
+void AggregationExecutor::Init() {
+  child_executor_->Init();
+  aht_.Clear();
+  has_tuple_ = false;
+
+  std::vector<Tuple> tuples;
+  std::vector<RID> rids;
+  while (child_executor_->Next(&tuples, &rids, BUSTUB_BATCH_SIZE)) {
+    for (const auto &tuple : tuples) {
+      has_tuple_ = true;
+      aht_.InsertCombine(MakeAggregateKey(&tuple), MakeAggregateValue(&tuple));
+    }
+    tuples.clear();
+    rids.clear();
+  }
+
+  aht_iterator_ = aht_.Begin();
+}
 
 /**
  * Yield the next tuple batch from the aggregation.
@@ -42,7 +61,38 @@ void AggregationExecutor::Init() { UNIMPLEMENTED("TODO(P3): Add implementation."
 
 auto AggregationExecutor::Next(std::vector<bustub::Tuple> *tuple_batch, std::vector<bustub::RID> *rid_batch,
                                size_t batch_size) -> bool {
-  UNIMPLEMENTED("TODO(P3): Add implementation.");
+  tuple_batch->clear();
+  rid_batch->clear();
+
+  if (batch_size == 0) {
+    return false;
+  }
+
+  if (aht_iterator_ == aht_.End()) {
+    if (!has_tuple_ && plan_->GetGroupBys().empty()) {
+      tuple_batch->emplace_back(aht_.GenerateInitialAggregateValue().aggregates_, &GetOutputSchema());
+      rid_batch->emplace_back(RID{});
+      has_tuple_ = true;
+      return true;
+    }
+    return false;
+  }
+
+  while (aht_iterator_ != aht_.End() && tuple_batch->size() < batch_size) {
+    const auto &group_bys = aht_iterator_.Key().group_bys_;
+    const auto &aggregates = aht_iterator_.Val().aggregates_;
+
+    std::vector<Value> values;
+    values.reserve(group_bys.size() + aggregates.size());
+    values.insert(values.end(), group_bys.begin(), group_bys.end());
+    values.insert(values.end(), aggregates.begin(), aggregates.end());
+
+    tuple_batch->emplace_back(values, &GetOutputSchema());
+    rid_batch->emplace_back(RID{});
+    ++aht_iterator_;
+  }
+
+  return !tuple_batch->empty();
 }
 
 /** Do not use or remove this function; otherwise, you will get zero points. */
