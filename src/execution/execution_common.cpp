@@ -23,7 +23,35 @@ namespace bustub {
 TupleComparator::TupleComparator(std::vector<OrderBy> order_bys) : order_bys_(std::move(order_bys)) {}
 
 /** TODO(P3): Implement the comparison method */
-auto TupleComparator::operator()(const SortEntry &entry_a, const SortEntry &entry_b) const -> bool { return false; }
+auto TupleComparator::operator()(const SortEntry &entry_a, const SortEntry &entry_b) const -> bool {
+  for (size_t i = 0; i < order_bys_.size(); i++) {
+    const auto &[order_type, null_type, expr] = order_bys_[i];
+    const auto &va = entry_a.first[i];
+    const auto &vb = entry_b.first[i];
+    const bool a_null = va.IsNull();
+    const bool b_null = vb.IsNull();
+
+    if (a_null && b_null) {
+      continue;
+    }
+
+    const bool is_desc = (order_type == OrderByType::DESC);
+    const bool nulls_first =
+        (null_type == OrderByNullType::NULLS_FIRST) || (null_type == OrderByNullType::DEFAULT && !is_desc);
+    if (a_null) {
+      return nulls_first;
+    }
+    if (b_null) {
+      return !nulls_first;
+    }
+
+    if (va.CompareEquals(vb) == CmpBool::CmpTrue) {
+      continue;
+    }
+    return is_desc ? (va.CompareGreaterThan(vb) == CmpBool::CmpTrue) : (va.CompareLessThan(vb) == CmpBool::CmpTrue);
+  }
+  return false;
+}
 
 /**
  * Generate sort key for a tuple based on the order by expressions.
@@ -31,7 +59,12 @@ auto TupleComparator::operator()(const SortEntry &entry_a, const SortEntry &entr
  * TODO(P3): Implement this method.
  */
 auto GenerateSortKey(const Tuple &tuple, const std::vector<OrderBy> &order_bys, const Schema &schema) -> SortKey {
-  return {};
+  SortKey key;
+  key.reserve(order_bys.size());
+  for (const auto &order_by : order_bys) {
+    key.emplace_back(std::get<2>(order_by)->Evaluate(&tuple, schema));
+  }
+  return key;
 }
 
 /**
