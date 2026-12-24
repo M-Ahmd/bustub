@@ -13,12 +13,14 @@
 #pragma once
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "execution/executor_context.h"
 #include "execution/executors/abstract_executor.h"
 #include "execution/plans/hash_join_plan.h"
 #include "storage/table/tuple.h"
+#include "common/config.h"
 
 namespace bustub {
 
@@ -41,6 +43,21 @@ class HashJoinExecutor : public AbstractExecutor {
  private:
   /** The HashJoin plan node to be executed. */
   const HashJoinPlanNode *plan_;
+
+
+  std::unique_ptr<AbstractExecutor> left_child_;
+  std::unique_ptr<AbstractExecutor> right_child_;
+
+  std::vector<std::vector<page_id_t>> left_parts_{};
+  std::vector<std::vector<page_id_t>> right_parts_{};
+  std::unordered_map<size_t, std::vector<Tuple>> ht_{};
+
+  size_t part_idx_{0};
+  size_t left_page_idx_{0};
+  std::vector<Tuple> cur_left_tuples_{};
+  size_t left_tuple_idx_{0};
+  size_t match_idx_{0};
+  bool left_matched_{false};
 };
 
 }  // namespace bustub
